@@ -167,7 +167,7 @@ entity top(
                 State::PrintByte(i, byte, char_i)
             } else if char_i < 2 {
                 State::PrintByte(i, byte, char_i +. 1)
-            } else if i < 255 {
+            } else if i + 1 < 32 {
                 State::ReadByte(false, i +. 1, 0)
             } else {
                 State::Done
@@ -194,8 +194,8 @@ entity top(
     // let poci = mspi_do == Some(true);
     let poci = mspi_do;
     let spi_config = SpiConfig {
-        clk_period: 8,
-        sclk_idle_value: false,
+        clk_period: 2,
+        sclk_idle_value: true,
     };
     let spi_output = inst spi_controller(
         clk,
