@@ -1,0 +1,45 @@
+mod pll;
+
+entity blink<#uint N>(clk: clock, rst: bool, t_on: uint<N>, t_off: uint<N>) -> bool {
+    reg(clk) counter reset(rst: 0) = if counter < t_on +. t_off -. 1 {
+        counter +. 1
+    } else {
+        0
+    };
+    counter < t_on
+}
+
+#[no_mangle(all)]
+entity top(
+    // 27 MHz
+    clk: clock,
+    rst: bool,
+    leds: inv [bool; 6],
+) {
+    // Blink all of the leds so they are on for 0.5s and off for 0.5s
+
+    // 27 MHz * (7 + 1) / (0 + 1) = 216 MHz
+    let clk_0 = inst pll::simple_pll::<7, 0, 2>(clk, rst);
+    let on_0 = inst blink::<28>(clk_0, rst, 108_000_000, 108_000_000);
+
+    // 216 MHz / 2 = 108 MHz
+    let clk_1 = inst gowin_primitives::clkdiv::<"2">(clk_0, rst);
+    let on_1 = inst blink::<27>(clk_1, rst, 54_000_000, 54_000_000);
+
+    // 216 MHz / 4 = 54 MHz
+    let clk_2 = inst gowin_primitives::clkdiv::<"4">(clk_0, rst);
+    let on_2 = inst blink::<26>(clk_2, rst, 27_000_000, 27_000_000);
+
+    // 27 MHz
+    let on_3 = inst blink::<25>(clk, rst, 13_500_000, 13_500_000);
+
+    // 27 MHz / 2 = 13.5 MHz
+    let clk_4 = inst gowin_primitives::clkdiv::<"2">(clk, rst);
+    let on_4 = inst blink::<24>(clk_4, rst, 6_750_000, 6_750_000);
+
+    // 27 MHz / 4 = 6.75 MHz
+    let clk_5 = inst gowin_primitives::clkdiv::<"4">(clk, rst);
+    let on_5 = inst blink::<23>(clk_5, rst, 3_375_000, 3_375_000);
+
+    set leds = [!on_0, !on_1, !on_2, !on_3, !on_4, !on_5];
+}
