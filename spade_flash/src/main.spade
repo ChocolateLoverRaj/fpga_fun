@@ -1,0 +1,196 @@
+use protocols::{spi::{SpiConfig, spi_controller}, uart::{UartConfig, UartOut}};
+use ready_valid::Rv;
+
+fn to_hex(n: uint<4>) -> uint<8> {
+    match n {
+        0x0 => b'0',
+        0x1 => b'1',
+        0x2 => b'2',
+        0x3 => b'3',
+        0x4 => b'4',
+        0x5 => b'5',
+        0x6 => b'6',
+        0x7 => b'7',
+        0x8 => b'8',
+        0x9 => b'9',
+        0xA => b'A',
+        0xB => b'B',
+        0xC => b'C',
+        0xD => b'D',
+        0xE => b'E',
+        0xF => b'F',
+    }
+}
+
+enum State {
+    // Requires time between CS low and sending a command
+    SetCsLow { clocks_left: uint<1> },
+    // Send command (1 byte) + address (3 bytes)
+    Send {
+        waited: bool,
+        // Byte index
+        i: uint<2>
+    },
+    // Read a byte from the flash
+    ReadByte {
+        waited: bool,
+        // Byte index, stop after 64 bytes
+        i: uint<6>,
+        byte: uint<8>,
+    },
+    PrintByte {
+        // Byte index
+        i: uint<6>,
+        // Byte read from previous state
+        byte: uint<8>,
+        // Total 3 chars per byte in the form "FF "
+        char_i: uint<2>,
+    },
+    // Put CS high and stop doing stuff
+    Done,
+}
+
+struct S {
+    cs: bool,
+    spi_req: Option<uint<8>>,
+    uart_req: Option<uint<8>>,
+    next_state: State,
+}
+
+#[no_mangle(all)]
+entity top(
+    clk: clock,
+    rst: bool,
+    leds: inv [bool; 6],
+    uart_tx: inv bool,
+    uart_rx: bool,
+    mspi_cs: inv bool,
+    mspi_do: inout<bool>,
+    mspi_wp: inout<bool>,
+    mspi_hold: inout<bool>,
+    mspi_clk: inv bool,
+    mspi_di: inout<bool>,
+) {
+    let (mspi_di, mspi_di_inv) = mspi_di.read_write();
+    let (mspi_do, mspi_do_inv) = mspi_do.read_write();
+    let (mspi_wp, mspi_wp_inv) = mspi_wp.read_write();
+    let (mspi_hold, mspi_hold_inv) = mspi_hold.read_write();
+
+    let (spi_ready, spi_ready_inv) = port();
+    let (uart_ready, uart_ready_inv) = port();
+
+    let start_addr = 0_u24;
+    decl state;
+    decl spi_output;
+    let s = match state {
+        State::SetCsLow(clocks_left) => S {
+            cs: false,
+            spi_req: None,
+            uart_req: None,
+            next_state: if clocks_left > 0 {
+                State::SetCsLow(clocks_left -. 1)
+            } else {
+                State::Send(false, 0)
+            },
+        },
+        State::Send(waited, i) => S {
+            cs: false,
+            spi_req: if !waited || !spi_ready {
+                Some(match i {
+                    0 => 0x3,
+                    1 => trunc(start_addr >> 16),
+                    2 => trunc(start_addr >> 8),
+                    3 => trunc(start_addr),
+                })
+            } else {
+                None
+            },
+            uart_req: None,
+            next_state: if !waited || !spi_ready {
+                State::Send(waited || !spi_ready, i)
+            } else if i < 3 {
+                State::Send(false, i +. 1)
+            } else {
+                State::ReadByte(false, 0, 0)
+            }
+        },
+        State::ReadByte(waited, i, byte) => {
+            let byte = match spi_output {
+                Some(byte) => byte,
+                None => byte,
+            };
+            S {
+                cs: false,
+                spi_req: if !waited || !spi_ready {
+                    Some(0)
+                } else {
+                    None
+                },
+                uart_req: None,
+                next_state: if !waited || !spi_ready {
+                    State::ReadByte(waited || !spi_ready, i, byte)
+                } else {
+                    State::PrintByte(i, byte, 0)
+                }
+            }
+        },
+        State::PrintByte(i, byte, char_i) =>  S {
+            cs: false,
+            spi_req: None,
+            uart_req: Some(match char_i {
+                0 => to_hex(trunc(byte >> 4)),
+                1 => to_hex(trunc(byte)),
+                2 => b' ',
+                // unreachable
+                3 => 0,
+            }),
+            next_state: if !uart_ready {
+                State::PrintByte(i, byte, char_i)
+            } else if char_i < 2 {
+                State::PrintByte(i, byte, char_i +. 1)
+            } else if i < 63 {
+                State::ReadByte(false, i +. 1, 0)
+            } else {
+                State::Done
+            }
+        },
+        State::Done => S {
+            cs: true,
+            spi_req: None,
+            uart_req: None,
+            next_state: State::Done,
+        },
+    };
+    reg(clk) state initial(State::SetCsLow(0)) reset(rst: State::SetCsLow(0)) = s.next_state;
+
+    let (pico, pico_inv) = port();
+    set mspi_cs = s.cs;
+    set mspi_di_inv = Some(pico);
+    set mspi_do_inv = None;
+    set mspi_hold_inv = Some(true);
+    set mspi_wp_inv = Some(true);
+    let poci = mspi_do == Some(true);
+    let spi_config = SpiConfig {
+        clk_period: 8,
+        sclk_idle_value: false,
+    };
+    let spi_output = inst spi_controller(
+        clk,
+        rst,
+        s.spi_req,
+        spi_ready_inv,
+        spi_config,
+        mspi_clk,
+        pico_inv,
+        poci,
+    );
+
+    let uart_config = UartConfig(
+        bit_time: 234,
+        parity: false,
+        stop_bits: 1,
+    );
+    set uart_tx = inst protocols::uart::uart_tx(clk, rst, Rv(s.uart_req, uart_ready_inv), uart_config);
+
+    set leds = [true; 6];
+}
