@@ -23,8 +23,9 @@ fn to_hex(n: uint<4>) -> uint<8> {
 }
 
 enum State {
+    PrintDivider { i: uint<2> },
     // Requires time between CS low and sending a command
-    SetCsLow { clocks_left: uint<1> },
+    SetCsLow { clocks_left: uint<9> },
     // Send command (1 byte) + address (3 bytes)
     Send {
         waited: bool,
@@ -35,12 +36,12 @@ enum State {
     ReadByte {
         waited: bool,
         // Byte index, stop after 64 bytes
-        i: uint<6>,
+        i: uint<9>,
         byte: uint<8>,
     },
     PrintByte {
         // Byte index
-        i: uint<6>,
+        i: uint<9>,
         // Byte read from previous state
         byte: uint<8>,
         // Total 3 chars per byte in the form "FF "
@@ -65,24 +66,41 @@ entity top(
     uart_tx: inv bool,
     uart_rx: bool,
     mspi_cs: inv bool,
-    mspi_do: inout<bool>,
-    mspi_wp: inout<bool>,
-    mspi_hold: inout<bool>,
+    // mspi_do: inout<bool>,
+    mspi_do: bool,
+    // mspi_wp: inout<bool>,
+    mspi_wp: inv bool,
+    // mspi_hold: inout<bool>,
+    mspi_hold: inv bool,
     mspi_clk: inv bool,
-    mspi_di: inout<bool>,
+    // mspi_di: inout<bool>,
+    mspi_di: inv bool,
 ) {
-    let (mspi_di, mspi_di_inv) = mspi_di.read_write();
-    let (mspi_do, mspi_do_inv) = mspi_do.read_write();
-    let (mspi_wp, mspi_wp_inv) = mspi_wp.read_write();
-    let (mspi_hold, mspi_hold_inv) = mspi_hold.read_write();
+    // let (mspi_di, mspi_di_inv) = mspi_di.read_write();
+    // let (mspi_do, mspi_do_inv) = mspi_do.read_write();
+    // let (mspi_wp, mspi_wp_inv) = mspi_wp.read_write();
+    // let (mspi_hold, mspi_hold_inv) = mspi_hold.read_write();
 
     let (spi_ready, spi_ready_inv) = port();
     let (uart_ready, uart_ready_inv) = port();
 
     let start_addr = 0_u24;
+    let divider = b"\r\n\r\n";
     decl state;
     decl spi_output;
     let s = match state {
+        State::PrintDivider(i) => S {
+            cs: true,
+            spi_req: None,
+            uart_req: Some(divider[i]),
+            next_state: if !uart_ready {
+                State::PrintDivider(i)
+            } else if i < trunc(divider.len() -. 1) {
+                State::PrintDivider(i +. 1)
+            } else {
+                State::SetCsLow(511)
+            }
+        },
         State::SetCsLow(clocks_left) => S {
             cs: false,
             spi_req: None,
@@ -110,6 +128,7 @@ entity top(
                 State::Send(waited || !spi_ready, i)
             } else if i < 3 {
                 State::Send(false, i +. 1)
+                // State::ReadByte(false, 0, 0)
             } else {
                 State::ReadByte(false, 0, 0)
             }
@@ -148,7 +167,7 @@ entity top(
                 State::PrintByte(i, byte, char_i)
             } else if char_i < 2 {
                 State::PrintByte(i, byte, char_i +. 1)
-            } else if i < 63 {
+            } else if i < 255 {
                 State::ReadByte(false, i +. 1, 0)
             } else {
                 State::Done
@@ -161,15 +180,19 @@ entity top(
             next_state: State::Done,
         },
     };
-    reg(clk) state initial(State::SetCsLow(0)) reset(rst: State::SetCsLow(0)) = s.next_state;
+    reg(clk) state initial(State::PrintDivider(0)) reset(rst: State::PrintDivider(0)) = s.next_state;
 
     let (pico, pico_inv) = port();
     set mspi_cs = s.cs;
-    set mspi_di_inv = Some(pico);
-    set mspi_do_inv = None;
-    set mspi_hold_inv = Some(true);
-    set mspi_wp_inv = Some(true);
-    let poci = mspi_do == Some(true);
+    // set mspi_di_inv = Some(pico);
+    set mspi_di = pico;
+    // set mspi_do_inv = None;
+    // set mspi_hold_inv = Some(true);
+    set mspi_hold = true;
+    // set mspi_wp_inv = Some(true);
+    set mspi_wp = true;
+    // let poci = mspi_do == Some(true);
+    let poci = mspi_do;
     let spi_config = SpiConfig {
         clk_period: 8,
         sclk_idle_value: false,
