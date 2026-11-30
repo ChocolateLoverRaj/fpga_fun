@@ -1,32 +1,59 @@
-mod ddc;
-
-use protocols::{uart::UartConfig, uart};
-use ready_valid::Rv;
-use ddc::{DdcConfig, Command, Response};
-
-enum State {
-    Initial,
-    Running,
-    Done,
-}
+mod pll;
+use dvi::vga::{Timing, Timings};
 
 #[no_mangle(all)]
 entity top(
-    clk: clock,
-    rst: bool,
-    led: inv [bool; 6],
-    hdmi_hpd: bool,
-    hdmi_dcd_clk: inout<bool>,
-    hdmi_dcd_dat: inout<bool>,
-    // uart_tx: inv bool,
-    // uart_rx: bool,
+    clk_27mhz: clock,
+    tmds_clk_p: inv bool,
+    tmds_clk_n: inv bool,
+    tmds_d_p: [inv bool; 3],
+    tmds_d_n: [inv bool; 3],
+    debug: inv [bool; 2]
 ) {
-    let hdmi_connected = hdmi_hpd;
-    let (clk, clk_inv) = hdmi_dcd_clk.read_write();
-    let (dat, dat_inv) = hdmi_dcd_dat.read_write();
+    reg(clk_27mhz) rst initial(true) = false;
+    let timings = Timings::<11> {
+        x: Timing(1280, 1390, 1430, 1650),
+        y: Timing(720, 725, 730, 750),
+    };
 
-    set clk_inv = None;
-    set dat_inv = None;
+    let fast_clk = inst pll::simple_pll::$<FBDIV: 54, IDIV: 3, ODIV: 2>(clk_27mhz, rst);
+    let clk = inst gowin_primitives::clkdiv::<"5">(fast_clk, rst);
 
-    set led = [!(clk == Some(true)), !(dat == Some(true)), !clk.is_some(), !dat.is_some(), !hdmi_connected, true];
+    set debug = [unsafe { clk.as_bool() }, false];
+
+    // The VGA counters. Contains the current pixel coordinates and control signals.
+    let counters = timings.inst counters(clk);
+
+    // Compute the color to use at the current pixel. It is fine to pipeline this as
+    // long as `counters` is delayed by the same amount.
+    reg(clk) time initial(0) = trunc(time + 1);
+    let (r, g, b) = test_pattern(counters.x, counters.y, timings, time);
+
+    let tmds_signals = &counters
+        .with_color(r, g, b) // Choose the color of the pixel.
+        .inst to_dvi(clk) // Encode the signals as DVI.
+        .inst transmit_gowin(clk:, rst:, out_clk: fast_clk, tmds_clk_p:, tmds_clk_n:, tmds_d_p:, tmds_d_n:); // Output the serialized signals.
+}
+
+/// A basic test pattern. Has a border to make it easier to see if the vertical
+/// sync is in the wrong place.
+fn test_pattern<#uint N>(
+    x: uint<N>, y: uint<N>,
+    timings: dvi::vga::Timings<N>,
+    time: uint<40>,
+) -> (uint<8>, uint<8>, uint<8>) {
+    if x == 0 || trunc(x + 1) == timings.x.blank_start || y == 0 || trunc(y + 1) == timings.y.blank_start {
+        (255, 0, 255)
+    } else {
+        let x2: uint<6> = trunc(zext(x) - (time >> 20));
+        let y2: uint<6> = trunc(zext(y) + (time >> 21));
+
+        let tile_border = if x2 >= 0x20 { x2 & 0x1F } else { 0x10 };
+        let inside_pattern = y2 > tile_border && ~y2 > tile_border;
+
+        let x_rel: uint<8> = trunc((x * std::ops::comb_div(256_u17 << 8, 1280)) >> 8);
+        let y_rel: uint<8> = trunc((y * std::ops::comb_div(256_u17 << 8, 720)) >> 8);
+
+        (if inside_pattern { 254 } else { 0 }, x_rel, y_rel)
+    }
 }

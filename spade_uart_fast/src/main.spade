@@ -1,0 +1,72 @@
+mod pll;
+
+use protocols::uart::{UartConfig, UartOut};
+use ready_valid::Rv;
+
+enum State {
+    Wait { c: uint<15> },
+    PrintMessage { i: uint<4> },
+    // Put CS high and stop doing stuff
+    Done,
+}
+
+struct S {
+    uart_req: Option<uint<8>>,
+    next_state: State,
+}
+
+#[no_mangle(all)]
+entity top(
+    clk: clock,
+    rst: bool,
+    leds: inv [bool; 6],
+    uart_tx: inv bool,
+) {
+    let clk_54_mhz = inst pll::simple_pll::<1, 0, 8>(clk, rst);
+    // let clk_54_mhz = clk;
+
+    let (uart_ready, uart_ready_inv) = port();
+
+    let start_addr = 0_u24;
+    let message = b"\r\n\r\nmessage";
+    decl state;
+    let s = match state {
+        State::Wait(c) => S {
+            uart_req: None,
+            next_state: if c > 0 {
+                State::Wait(c -. 1)
+            } else {
+                State::PrintMessage(0)
+            }
+        },
+        State::PrintMessage(i) => S {
+            uart_req: Some(message[i]),
+            next_state: if !uart_ready {
+                State::PrintMessage(i)
+            } else if i < trunc(message.len() -. 1) {
+                State::PrintMessage(i +. 1)
+            } else {
+                State::Done
+            }
+        },
+        State::Done => S {
+            uart_req: None,
+            next_state: State::Done,
+        },
+    };
+    reg(clk_54_mhz) state initial(State::Wait(27_000)) reset(rst: State::Wait(27_000)) = s.next_state;
+
+    let uart_config = UartConfig(
+        bit_time: 469,
+        parity: false,
+        stop_bits: 1,
+    );
+    set uart_tx = inst protocols::uart::uart_tx(clk_54_mhz, rst, Rv(s.uart_req, uart_ready_inv), uart_config);
+
+    let is_done = match state {
+        State::Done => true,
+        _ => false,
+    };
+
+    set leds = [!rst, !is_done, true, true, true, true];
+}

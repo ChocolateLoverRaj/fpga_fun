@@ -1,11 +1,8 @@
-[libraries.nstd]
-commit = "ce80b3643089b52fd2702b0c6fb776ac8511694f"
+[libraries.dvi]
+commit = "37f302764b3b17b0c1f1e38799c28461b80566df"
 
-[libraries.protocols]
-commit = "f5306cdc0c4a372facbff17686a4f2d2636a1325"
-
-[libraries.ready_valid]
-commit = "70d68a5b659a0e4f00476d35e71abdf4f9daf2fe"
+[libraries.gowin_primitives]
+commit = "335838a5fe90d6834cc9feea6fc921d549804227"
 
 [spade]
-commit = "c8762341bc07485d2949c9494d43dee3d31ef7d4"
+commit = "33831ac360f36d269b654861053f7fc6361d8656"

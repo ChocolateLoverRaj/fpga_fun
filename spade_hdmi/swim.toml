@@ -1,4 +1,8 @@
-name = "spade_hdmi_tangnano20k"
+name = "tangnano9k"
+
+[libraries]
+dvi.git = "https://git.sr.ht/~acqrel/dvi"
+gowin_primitives.git = "https://codeberg.org/spade-lang/lib-gowin-stubs.git"
 
 [synthesis]
 command = "synth_gowin"
@@ -16,7 +20,3 @@ device = "GW2A-18C"
 [upload]
 tool = "openFPGALoader"
 board = "tangnano20k"
-
-[libraries]
-protocols.git = "https://codeberg.org/spade-lang/protocols.git"
-ready_valid.git = "https://codeberg.org/spade-lang/ready_valid.git"

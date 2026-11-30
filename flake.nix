@@ -41,8 +41,8 @@
                 src = pkgs.fetchFromCodeberg {
                   owner = "ChocolateLoverRaj";
                   repo = "swim";
-                  rev = "gowin-pack-err";
-                  hash = "sha256-x558dv1Xfd9MtkPbnaaN7NmRi847468o5uPO6PJVQAw=";
+                  rev = "gowin-mspi";
+                  hash = "sha256-LB0Pqcp05Pu9es65SAog3LrWJdP3jHXBNSEEr2iiuK4=";
                 };
                 cargoHash = "sha256-IxEdK1bnoFXZYnTxmGI71h0WyrZ+Bu7twkUVLO7mIUo=";
               }

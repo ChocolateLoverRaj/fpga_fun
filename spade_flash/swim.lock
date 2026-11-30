@@ -1,3 +1,6 @@
+[libraries.gowin_primitives]
+commit = "335838a5fe90d6834cc9feea6fc921d549804227"
+
 [libraries.nstd]
 commit = "b5b88b811b72a8c5472078cf5da922339c114b17"
 

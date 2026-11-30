@@ -1,5 +1,10 @@
 name = "flash_tangnano20k"
 
+[libraries]
+gowin_primitives.git = "https://codeberg.org/spade-lang/lib-gowin-stubs.git"
+protocols.git = "https://codeberg.org/spade-lang/protocols"
+ready_valid.git = "https://codeberg.org/spade-lang/ready_valid.git"
+
 [synthesis]
 command = "synth_gowin"
 top = "top"
@@ -17,11 +22,6 @@ mspi_as_gpio = true
 [upload]
 tool = "openFPGALoader"
 board = "tangnano20k"
-
-[libraries]
-ready_valid.git = "https://codeberg.org/spade-lang/ready_valid.git"
-protocols.git = "https://codeberg.org/spade-lang/protocols"
-
 
 [simulation]
 testbench_dir = "test"

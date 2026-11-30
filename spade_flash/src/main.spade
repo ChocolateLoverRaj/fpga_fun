@@ -1,3 +1,5 @@
+mod pll;
+
 use protocols::{spi::{SpiConfig, spi_controller}, uart::{UartConfig, UartOut}};
 use ready_valid::Rv;
 
@@ -30,7 +32,7 @@ enum State {
     Send {
         waited: bool,
         // Byte index
-        i: uint<2>
+        i: uint<3>
     },
     // Read a byte from the flash
     ReadByte {
@@ -75,6 +77,8 @@ entity top(
     mspi_clk: inv bool,
     mspi_di: inout<bool>,
 ) {
+    let clk_54_mhz = inst pll::simple_pll::<1, 0, 8>(clk, rst);
+
     let (mspi_di, mspi_di_inv) = mspi_di.read_write();
     // let (mspi_do, mspi_do_inv) = mspi_do.read_write();
     let (mspi_wp, mspi_wp_inv) = mspi_wp.read_write();
@@ -114,11 +118,14 @@ entity top(
             cs: false,
             spi_req: if !waited || !spi_ready {
                 Some(match i {
-                    0 => 0x3,
-                    // 0 => 0x5A,
+                    0 => 0x0B,
                     1 => trunc(start_addr >> 16),
                     2 => trunc(start_addr >> 8),
                     3 => trunc(start_addr),
+                    // dummy byte
+                    4 => 0,
+                    // unreachable
+                    _ => 0,
                 })
             } else {
                 None
@@ -126,9 +133,8 @@ entity top(
             uart_req: None,
             next_state: if !waited || !spi_ready {
                 State::Send(waited || !spi_ready, i)
-            } else if i < 3 {
+            } else if i + 1 < 5 {
                 State::Send(false, i +. 1)
-                // State::ReadByte(false, 0, 0)
             } else {
                 State::ReadByte(false, 0, 0)
             }
@@ -180,7 +186,7 @@ entity top(
             next_state: State::Done,
         },
     };
-    reg(clk) state initial(State::PrintDivider(0)) reset(rst: State::PrintDivider(0)) = s.next_state;
+    reg(clk_54_mhz) state initial(State::PrintDivider(0)) reset(rst: State::PrintDivider(0)) = s.next_state;
 
     let (pico, pico_inv) = port();
     set mspi_cs = s.cs;
@@ -195,7 +201,7 @@ entity top(
         sclk_idle_value: true,
     };
     let spi_output = inst spi_controller(
-        clk,
+        clk_54_mhz,
         rst,
         s.spi_req,
         spi_ready_inv,
@@ -206,11 +212,16 @@ entity top(
     );
 
     let uart_config = UartConfig(
-        bit_time: 234,
+        bit_time: 469,
         parity: false,
         stop_bits: 1,
     );
-    set uart_tx = inst protocols::uart::uart_tx(clk, rst, Rv(s.uart_req, uart_ready_inv), uart_config);
+    set uart_tx = inst protocols::uart::uart_tx(clk_54_mhz, rst, Rv(s.uart_req, uart_ready_inv), uart_config);
 
-    set leds = [true; 6];
+    let is_done = match state {
+        State::Done => true,
+        _ => false,
+    };
+
+    set leds = [!rst, !is_done, true, true, true, true];
 }
