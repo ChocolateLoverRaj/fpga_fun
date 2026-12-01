@@ -1,5 +1,3 @@
-mod pll;
-
 use protocols::uart::{UartConfig, UartOut};
 use ready_valid::Rv;
 
@@ -22,8 +20,80 @@ entity top(
     leds: inv [bool; 6],
     uart_tx: inv bool,
 ) {
-    let clk_54_mhz = inst pll::simple_pll::<1, 0, 8>(clk, rst);
-    // let clk_54_mhz = clk;
+    let (fast_clk_lock, fast_clk_lock_inv) = port();
+    let (fast_clk, fast_clk_inv) = port();
+    inst gowin_primitives::rPLL::$<
+            FBDIV_SEL: 1,
+            IDIV_SEL: 0,
+            ODIV_SEL: 8,
+            FCLKIN: "27",
+            DYN_IDIV_SEL: "false",
+            DYN_FBDIV_SEL: "false",
+            DYN_ODIV_SEL: "false",
+            PSDA_SEL: "1000",
+            DYN_DA_EN: "false",
+            DUTYDA_SEL: "1000",
+            CLKOUT_FT_DIR: 1,
+            CLKOUTP_FT_DIR: 1,
+            CLKOUT_DLY_STEP: 0,
+            CLKOUTP_DLY_STEP: 0,
+            CLKFB_SEL: "internal",
+            CLKOUT_BYPASS: "false",
+            CLKOUTP_BYPASS: "false",
+            CLKOUTD_BYPASS: "false",
+            DYN_SDIV_SEL: 2,
+            CLKOUTD_SRC: "CLKOUT",
+            CLKOUTD3_SRC: "CLKOUT",
+            DEVICE: "GW2A-18C",
+        >(
+        CLKOUT: fast_clk_inv,
+        CLKOUTP: port().1,
+        LOCK: fast_clk_lock_inv,
+
+        RESET: rst,
+
+        CLKOUTD: port().1,
+        CLKOUTD3: port().1,
+        RESET_P: false,
+        CLKIN: clk,
+        CLKFB: false,
+        FBDSEL: [false; 6],
+        IDSEL: [false; 6],
+        ODSEL: [false; 6],
+        PSDA: [false; 4],
+        DUTYDA: [false; 4],
+        FDLY: [false; 4]
+    );
+
+    decl rst_ack_sync;
+
+    // 1. Latch reset request on `clk`; clear only once acknowledged AND button is released
+    reg(clk) rst_req initial(false) = if rst {
+        true
+    } else if rst_ack_sync {
+        false
+    } else {
+        rst_req
+    };
+
+    // 2. Synchronize `rst_req` and `fast_clk_lock` into `fast_clk`
+    let rst_req_sync = inst std::cdc::sync2_bool(fast_clk, rst_req);
+    let lock_sync = inst std::cdc::sync2_bool(fast_clk, fast_clk_lock);
+
+    // 3. Assert `rst_ack` once `fast_clk` is locked and sees `rst_req_sync`; clear when `rst_req_sync` drops
+    reg(fast_clk) rst_ack initial(false) = if !rst_req_sync {
+        false
+    } else if lock_sync {
+        true
+    } else {
+        rst_ack
+    };
+
+    // 4. Synchronize `rst_ack` back into `clk`
+    let rst_ack_sync = inst std::cdc::sync2_bool(clk, rst_ack);
+
+    // 5. Combined reset for all `fast_clk` logic (`state`, `uart_tx`, etc.)
+    let rst_fast = rst_req_sync || !lock_sync;
 
     let (uart_ready, uart_ready_inv) = port();
 
@@ -54,19 +124,18 @@ entity top(
             next_state: State::Done,
         },
     };
-    reg(clk_54_mhz) state initial(State::Wait(27_000)) reset(rst: State::Wait(27_000)) = s.next_state;
+    reg(fast_clk) state initial(State::Wait(27_000)) reset(rst_fast: State::Wait(27_000)) = s.next_state;
 
     let uart_config = UartConfig(
         bit_time: 469,
         parity: false,
         stop_bits: 1,
     );
-    set uart_tx = inst protocols::uart::uart_tx(clk_54_mhz, rst, Rv(s.uart_req, uart_ready_inv), uart_config);
+    set uart_tx = inst protocols::uart::uart_tx(fast_clk, rst_fast, Rv(s.uart_req, uart_ready_inv), uart_config);
 
     let is_done = match state {
         State::Done => true,
         _ => false,
     };
-
-    set leds = [!rst, !is_done, true, true, true, true];
+    set leds = [!rst, !is_done, !fast_clk_lock, !rst_req, !rst_ack, true];
 }
