@@ -24,8 +24,8 @@ entity top(
     let (fast_clk, fast_clk_inv) = port();
     let (fast_lock, fast_lock_inv) = port();
     inst gowin_primitives::rPLL::$<
-            FBDIV_SEL: 7,
-            IDIV_SEL: 0,
+            FBDIV_SEL: 46,
+            IDIV_SEL: 6,
             ODIV_SEL: 4,
             FCLKIN: "27",
             DYN_IDIV_SEL: "false",

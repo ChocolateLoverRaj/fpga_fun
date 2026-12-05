@@ -14,6 +14,7 @@ top = "top"
 architecture = "gowin"
 device."GW2AR-LV18QN88C8/I7" = {family = "GW2A-18C"}
 pin_file = "tangnano20k.cst"
+extra_args = ["--pre-pack", "clocks.py"]
 
 [packing]
 tool = "gowin_pack"

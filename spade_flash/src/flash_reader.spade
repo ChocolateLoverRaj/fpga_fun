@@ -88,7 +88,7 @@ pub entity _flash_reader(
             write: None,
             n: if !waited || !spi_ready {
                 State::Send(waited || !spi_ready, i)
-            } else if i + 1 < 5 {
+            } else if i < 4 {
                 State::Send(false, i +. 1)
             } else {
                 State::ReadByte(false, 0, 0)
@@ -120,7 +120,7 @@ pub entity _flash_reader(
             write: Some(byte),
             n: if fifo_write.full {
                 State::PrintByte(i, byte)
-            } else if i + 1 < 32 {
+            } else if i < 31 {
                 State::ReadByte(false, i +. 1, 0)
             } else {
                 State::Done
@@ -135,8 +135,8 @@ pub entity _flash_reader(
     };
     reg(clk) state initial(State::Wait(32400)) reset(rst: State::Wait(32400)) = s.n;
     set spi_cs = s.cs;
-    let spi_config = SpiConfig {
-        clk_period: 4,
+    let spi_config = SpiConfig::<2> {
+        clk_period: 2,
         sclk_idle_value: true,
     };
     let spi_output = inst spi_controller(
