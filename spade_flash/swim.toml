@@ -2,7 +2,8 @@ name = "flash_tangnano20k"
 
 [libraries]
 gowin_primitives.git = "https://codeberg.org/spade-lang/lib-gowin-stubs.git"
-protocols.git = "https://codeberg.org/spade-lang/protocols"
+# protocols.git = "https://codeberg.org/spade-lang/protocols"
+protocols.path = "../../protocols"
 ready_valid.git = "https://codeberg.org/spade-lang/ready_valid.git"
 
 [synthesis]
