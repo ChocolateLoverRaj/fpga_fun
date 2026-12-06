@@ -1,6 +1,7 @@
 use std::mem::FifoWrite;
 // use protocols::spi::{SpiConfig, spi_controller};
 use super::flash;
+use ready_valid::Rv;
 
 enum State {
     Wait { clocks_left: uint<15> },
@@ -9,10 +10,11 @@ enum State {
     // Send command (1 byte) + address (3 bytes)
     Send {
         // Byte index
-        i: uint<3>
+        i: uint<3>,
     },
     // Read a byte from the flash
     ReadByte {
+        done_writing: bool,
         // Byte index, stop after a certain number of bytes
         i: uint<5>,
     },
@@ -36,12 +38,14 @@ struct S {
 pub entity _flash_reader(
     clk: clock,
     rst: bool,
+    clk_shifted: clock,
     spi_cs: inv bool,
     spi_clk: inv bool,
     spi_pico: inv bool,
     spi_poci: bool,
     fifo_write: FifoWrite<uint<8>>,
 ) {
+    let (ready, ready_inv) = port();
     let start_addr = 0_u24;
     decl state;
     decl spi_output;
@@ -50,7 +54,7 @@ pub entity _flash_reader(
             cs: true,
             req: None,
             write: None,
-            n: if clocks_left > 0 {
+            n: if clocks_left != 0 {
                 State::Wait(clocks_left -. 1)
             } else {
                 State::SetCsLow(0)
@@ -60,7 +64,7 @@ pub entity _flash_reader(
             cs: false,
             req: None,
             write: None,
-            n: if clocks_left > 0 {
+            n: if clocks_left != 0 {
                 State::SetCsLow(clocks_left -. 1)
             } else {
                 State::Send(0)
@@ -79,22 +83,27 @@ pub entity _flash_reader(
                 _ => 0,
             }),
             write: None,
-            n: if spi_output.res == None {
+            n: if !ready {
                 State::Send(i)
             } else if i < 4 {
                 State::Send(i +. 1)
             } else {
-                State::ReadByte(0)
+                State::ReadByte(false, 0)
             }
         },
-        State::ReadByte(i) => {
+        State::ReadByte(done_writing, i) => {
+            let done_writing = done_writing || ready;
             S {
                 cs: false,
-                req: Some(0),
+                req: if !done_writing {
+                    Some(0)
+                } else {
+                    None
+                },
                 write: None,
-                n: match spi_output.res {
-                    None => State::ReadByte(i),
-                    Some(byte) => State::PrintByte(i, byte),
+                n: match (done_writing, spi_output.byte) {
+                    (true, Some(byte)) => State::PrintByte(i, byte),
+                    _ => State::ReadByte(done_writing, i),
                 },
             }
         },
@@ -105,7 +114,7 @@ pub entity _flash_reader(
             n: if fifo_write.full {
                 State::PrintByte(i, byte)
             } else if i < 31 {
-                State::ReadByte(i +. 1)
+                State::ReadByte(false, i +. 1)
             } else {
                 State::Done
             }
@@ -117,12 +126,13 @@ pub entity _flash_reader(
             n: State::Done,
         },
     };
-    reg(clk) state initial(State::Wait(32400)) reset(rst: State::Wait(32400)) = s.n;
+    reg(clk) state initial(State::Wait(20700)) reset(rst: State::Wait(20700)) = s.n;
     set spi_cs = s.cs;
     let spi_output = inst flash::spi_controller(
         clk,
         rst,
-        s.req,
+        clk_shifted,
+        Rv(s.req, ready_inv),
         spi_poci,
     );
     set fifo_write.write = s.write;

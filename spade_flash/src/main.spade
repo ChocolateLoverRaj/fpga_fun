@@ -22,17 +22,25 @@ entity top(
     mspi_clk: inv bool,
     mspi_di: inout<bool>,
 ) {
-    let (fast_clk, fast_clk_inv) = port();
+    let (clk_207_mhz, clk_207_mhz_inv) = port();
+    // We can create a shifted clock in multiples of 22.5 degrees
+    // (1 / (207 MHz)) ~ 4.8 ns since falling edge of sclk
+    // But we need to wait a minimum of 5.5 ns since the falling edge of sclk
+    // So we need to delay by ~0.7 ns after teh rising edge of sclk
+    // Using a 2 * 22.5 (67.5) degree phase shift, we can sample 5.7 ns after the falling edge of sclk,
+    // satisfying the requirement based on the datasheet
+    let (clk_shifted, clk_shifted_inv) = port();
     let (fast_lock, fast_lock_inv) = port();
     inst gowin_primitives::rPLL::$<
-            FBDIV_SEL: 46,
-            IDIV_SEL: 6,
-            ODIV_SEL: 4,
+            FBDIV_SEL: 22,
+            IDIV_SEL: 2,
+            ODIV_SEL: 2,
             FCLKIN: "27",
             DYN_IDIV_SEL: "false",
             DYN_FBDIV_SEL: "false",
             DYN_ODIV_SEL: "false",
-            PSDA_SEL: "1000",
+            // Binary for 3 * 22.5
+            PSDA_SEL: "0011",
             DYN_DA_EN: "false",
             DUTYDA_SEL: "1000",
             CLKOUT_FT_DIR: 1,
@@ -43,13 +51,13 @@ entity top(
             CLKOUT_BYPASS: "false",
             CLKOUTP_BYPASS: "false",
             CLKOUTD_BYPASS: "false",
-            DYN_SDIV_SEL: 2,
+            DYN_SDIV_SEL: 1,
             CLKOUTD_SRC: "CLKOUT",
             CLKOUTD3_SRC: "CLKOUT",
             DEVICE: "GW2A-18C",
         >(
-        CLKOUT: fast_clk_inv,
-        CLKOUTP: port().1,
+        CLKOUT: clk_207_mhz_inv,
+        CLKOUTP: clk_shifted_inv,
         LOCK: fast_lock_inv,
         RESET: rst,
         CLKOUTD: port().1,
@@ -76,27 +84,28 @@ entity top(
         // If rst is false and there's no ack, preseve the existing req if there is one
         rst_req
     };
-    // Provide a stable rst_req for fast_clk logic to read
-    let rst_req_for_fast_clk = inst std::cdc::sync2_bool(fast_clk, rst_req);
-    // Provide a stable fast_lock for fast_clk logic to read
-    let fast_lock_for_fast_clk = inst std::cdc::sync2_bool(fast_clk, fast_lock);
-    // Once the fast_clk is locked, it will ack the req
-    reg(fast_clk) rst_ack initial(false) = if !rst_req_for_fast_clk {
+    // Provide a stable rst_req for clk_207_mhz logic to read
+    let rst_req_for_clk_207_mhz = inst std::cdc::sync2_bool(clk_207_mhz, rst_req);
+    // Provide a stable fast_lock for clk_207_mhz logic to read
+    let fast_lock_for_clk_207_mhz = inst std::cdc::sync2_bool(clk_207_mhz, fast_lock);
+    // Once the clk_207_mhz is locked, it will ack the req
+    reg(clk_207_mhz) rst_ack initial(false) = if !rst_req_for_clk_207_mhz {
         false
-    } else if fast_lock_for_fast_clk {
+    } else if fast_lock_for_clk_207_mhz {
         true
     } else {
         rst_ack
     };
     // Provide a stable rst_ack for clk
     let rst_ack_for_clk = inst std::cdc::sync2_bool(clk, rst_ack);
-    // rst for fast_clk logic
-    let fast_rst = rst_req_for_fast_clk || !fast_lock_for_fast_clk;
+    // rst for clk_207_mhz logic
+    let fast_rst = rst_req_for_clk_207_mhz || !fast_lock_for_clk_207_mhz;
 
-    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 32>(fast_clk, fast_rst, clk, rst);
+    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 32>(clk_207_mhz, fast_rst, clk, rst);
 
     let (pico, pico_inv) = port();
-    inst _flash_reader(fast_clk, fast_rst, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write);
+    // let [_, _, _, ides_poci] = gowin_primitives::ides4(clk_207_mhz, fast_rst, mspi_do, clk_414_mhz, false);
+    inst _flash_reader(clk_207_mhz, fast_rst, clk_shifted, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write);
 
     inst _uart_tx(clk, rst, uart_tx, fifo_read);
 

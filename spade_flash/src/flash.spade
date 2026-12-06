@@ -1,72 +1,121 @@
-enum State {
-    Idle,
-    Transfer {
-        write_byte: uint<8>,
-        bits_left: uint<3>,
-        c: uint<1>,
-        read_byte: uint<8>,
-    },
+use ready_valid::Rv;
+
+struct State {
+    was_writing: bool,
+    byte: uint<8>,
+    bits_left: uint<3>,
+    // First false, then true
+    clk: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            was_writing: false,
+            byte: 0,
+            bits_left: 0,
+            clk: false,
+        }
+    }
 }
 
 pub struct Output {
     clk: bool,
     pico: bool,
-    res: Option<uint<8>>,
+    byte: Option<uint<8>>,
 }
 
 struct S {
-    o: Output,
+    ready: bool,
+    clk: bool,
+    pico: bool,
+    read_enable: bool,
     n: State,
 }
 
-fn s_transfer(poci: bool, write_byte: uint<8>, bits_left: uint<3>, c: uint<1>, read_byte: uint<8>) -> S {
-    let read_byte = if c == 1 {
-        read_byte
-    } else {
-        (read_byte << 1) | if poci { 1 } else { 0 }
-    };
+struct R {
+    byte: uint<8>,
+    bits_read: uint<4>,
+}
+
+fn compute_s(byte: uint<8>, bits_left: uint<3>, clk: bool) -> S {
     S {
-        o: Output {
-            clk: c == 0,
-            pico: write_byte.as_bits()[bits_left],
-            res: if bits_left == 0 && c == 0 {
-                Some(read_byte)
-            } else {
-                None
-            },
-        },
-        n: if c == 1 {
-            State::Transfer(write_byte, bits_left, 0, read_byte)
+        ready: bits_left == 0 && clk,
+        clk,
+        pico: byte.as_bits()[bits_left],
+        // read on the rising edge (after clk is set high)
+        read_enable: clk,
+        n: if !clk {
+            State {
+                was_writing: true,
+                byte,
+                bits_left,
+                clk: true,
+            }
         } else if bits_left > 0 {
-            State::Transfer(write_byte, bits_left -. 1, 1, read_byte)
+            State {
+                was_writing: true,
+                byte,
+                bits_left: bits_left -. 1,
+                clk: false,
+            }
         } else {
-            State::Idle
+            State {
+                was_writing: false,
+                byte,
+                bits_left,
+                clk,
+            }
         }
     }
 }
 
-pub entity spi_controller(clk: clock, rst: bool, req: Option<uint<8>>, poci: bool) -> Output {
+pub entity spi_controller(clk: clock, rst: bool, clk_shifted: clock, req: Rv<uint<8>>, poci: bool) -> Output {
+    // the reg delays by 1
+    reg(clk_shifted) offset_poci_reg = poci;
+    // the sync2_bool delays by 2
+    let offset_poci = inst std::cdc::sync2_bool(clk, offset_poci_reg);
+    let Rv { _data: req, ready } = req;
+
+
     decl state;
-    let s = match state {
-        State::Idle => match req {
-            Some(byte) => s_transfer(poci, byte, 7, 1, 0),
-            None => S {
-                n: State::Idle,
-                o: Output {
-                    clk: true,
-                    pico: false,
-                    res: None,
-                }
-            }
-        },
-        State::Transfer(write_byte, bits_left, c, read_byte) => s_transfer(
-            poci,
-            write_byte,
-            bits_left,
-            c,
-            read_byte
-        )
+    let s = if !state.was_writing {
+        match req {
+            Some(byte) => compute_s(byte, 7, false),
+            None =>  S {
+                ready: false,
+                clk: true,
+                pico: false,
+                read_enable: false,
+                n: state,
+            },
+        }
+    } else {
+        compute_s(state.byte, state.bits_left, state.clk)
     };
-    reg(clk) state reset(rst: State::Idle) = s.n;
-    s.o
+    reg(clk) state reset(rst: State::default()) = s.n;
+    set ready = s.ready;
+
+    // Delay read_enable by 3 to match the actual read bit delay
+    reg(clk) read_enable_1 = s.read_enable;
+    reg(clk) read_enable_2 = read_enable_1;
+    reg(clk) read_enable_3 = read_enable_2;
+
+    reg(clk) r reset(rst: R(0, 0)) = if r.bits_read == 8 {
+        R(0, 0)
+    } else if read_enable_3 {
+        R((r.byte << 1) | if offset_poci { 1 } else { 0 }, r.bits_read +. 1)
+    } else {
+        r
+    };
+
+    Output {
+        clk: s.clk,
+        pico: s.pico,
+        byte: if r.bits_read == 8 {
+            Some(r.byte)
+        } else {
+            None
+        },
+    }
 }
