@@ -1,0 +1,55 @@
+#[no_mangle(all)]
+entity top(
+    clk: clock,
+    rst: bool,
+    mspi_do: bool,
+    mspi_di: inv bool,
+    leds: inv [bool; 6],
+) {
+    let (clk_414_mhz, clk_414_mhz_inv) = port();
+    let (clk_103_5_mhz, clk_103_5_mhz_inv) = port();
+    let (fast_lock, fast_lock_inv) = port();
+    inst gowin_primitives::rPLL::$<
+            FBDIV_SEL: 45,
+            IDIV_SEL: 2,
+            ODIV_SEL: 2,
+            FCLKIN: "27",
+            DYN_IDIV_SEL: "false",
+            DYN_FBDIV_SEL: "false",
+            DYN_ODIV_SEL: "false",
+            PSDA_SEL: "1000",
+            DYN_DA_EN: "false",
+            DUTYDA_SEL: "1000",
+            CLKOUT_FT_DIR: 1,
+            CLKOUTP_FT_DIR: 1,
+            CLKOUT_DLY_STEP: 0,
+            CLKOUTP_DLY_STEP: 0,
+            CLKFB_SEL: "internal",
+            CLKOUT_BYPASS: "false",
+            CLKOUTP_BYPASS: "false",
+            CLKOUTD_BYPASS: "false",
+            DYN_SDIV_SEL: 4,
+            CLKOUTD_SRC: "CLKOUT",
+            CLKOUTD3_SRC: "CLKOUT",
+            DEVICE: "GW2A-18C",
+        >(
+        CLKOUT: clk_414_mhz_inv,
+        CLKOUTP: port().1,
+        LOCK: fast_lock_inv,
+        RESET: rst,
+        CLKOUTD: clk_103_5_mhz_inv,
+        CLKOUTD3: port().1,
+        RESET_P: false,
+        CLKIN: clk,
+        CLKFB: false,
+        FBDSEL: [false; 6],
+        IDSEL: [false; 6],
+        ODSEL: [false; 6],
+        PSDA: [false; 4],
+        DUTYDA: [false; 4],
+        FDLY: [false; 4]
+    );
+    let [a, b, c, d] = gowin_primitives::ides4(clk_103_5_mhz, rst, mspi_do, clk_414_mhz, false);
+    set mspi_di = false;
+    set leds = [!a, !b, !c, !d, true, true];
+}
