@@ -1,5 +1,6 @@
 use std::mem::FifoWrite;
-use protocols::spi::{SpiConfig, spi_controller};
+// use protocols::spi::{SpiConfig, spi_controller};
+use super::flash;
 
 enum State {
     Wait { clocks_left: uint<15> },
@@ -7,16 +8,13 @@ enum State {
     SetCsLow { clocks_left: uint<1> },
     // Send command (1 byte) + address (3 bytes)
     Send {
-        waited: bool,
         // Byte index
         i: uint<3>
     },
     // Read a byte from the flash
     ReadByte {
-        waited: bool,
         // Byte index, stop after a certain number of bytes
         i: uint<5>,
-        byte: uint<8>,
     },
     PrintByte {
         // Byte index
@@ -44,7 +42,6 @@ pub entity _flash_reader(
     spi_poci: bool,
     fifo_write: FifoWrite<uint<8>>,
 ) {
-    let (spi_ready, spi_ready_inv) = port();
     let start_addr = 0_u24;
     decl state;
     decl spi_output;
@@ -66,52 +63,39 @@ pub entity _flash_reader(
             n: if clocks_left > 0 {
                 State::SetCsLow(clocks_left -. 1)
             } else {
-                State::Send(false, 0)
+                State::Send(0)
             },
         },
-        State::Send(waited, i) => S {
+        State::Send(i) => S {
             cs: false,
-            req: if !waited || !spi_ready {
-                Some(match i {
-                    0 => 0x0B,
-                    1 => trunc(start_addr >> 16),
-                    2 => trunc(start_addr >> 8),
-                    3 => trunc(start_addr),
-                    // dummy byte
-                    4 => 0,
-                    // unreachable
-                    _ => 0,
-                })
-            } else {
-                None
-            },
+            req: Some(match i {
+                0 => 0x0B,
+                1 => trunc(start_addr >> 16),
+                2 => trunc(start_addr >> 8),
+                3 => trunc(start_addr),
+                // dummy byte
+                4 => 0,
+                // unreachable
+                _ => 0,
+            }),
             write: None,
-            n: if !waited || !spi_ready {
-                State::Send(waited || !spi_ready, i)
+            n: if spi_output.res == None {
+                State::Send(i)
             } else if i < 4 {
-                State::Send(false, i +. 1)
+                State::Send(i +. 1)
             } else {
-                State::ReadByte(false, 0, 0)
+                State::ReadByte(0)
             }
         },
-        State::ReadByte(waited, i, byte) => {
-            let byte = match spi_output {
-                Some(byte) => byte,
-                None => byte,
-            };
+        State::ReadByte(i) => {
             S {
                 cs: false,
-                req: if !waited || !spi_ready {
-                    Some(0)
-                } else {
-                    None
-                },
+                req: Some(0),
                 write: None,
-                n: if !waited || !spi_ready {
-                    State::ReadByte(waited || !spi_ready, i, byte)
-                } else {
-                    State::PrintByte(i, byte)
-                }
+                n: match spi_output.res {
+                    None => State::ReadByte(i),
+                    Some(byte) => State::PrintByte(i, byte),
+                },
             }
         },
         State::PrintByte(i, byte) =>  S {
@@ -121,7 +105,7 @@ pub entity _flash_reader(
             n: if fifo_write.full {
                 State::PrintByte(i, byte)
             } else if i < 31 {
-                State::ReadByte(false, i +. 1, 0)
+                State::ReadByte(i +. 1)
             } else {
                 State::Done
             }
@@ -135,19 +119,13 @@ pub entity _flash_reader(
     };
     reg(clk) state initial(State::Wait(32400)) reset(rst: State::Wait(32400)) = s.n;
     set spi_cs = s.cs;
-    let spi_config = SpiConfig::<2> {
-        clk_period: 2,
-        sclk_idle_value: true,
-    };
-    let spi_output = inst spi_controller(
+    let spi_output = inst flash::spi_controller(
         clk,
         rst,
         s.req,
-        spi_ready_inv,
-        spi_config,
-        spi_clk,
-        spi_pico,
         spi_poci,
     );
     set fifo_write.write = s.write;
+    set spi_clk = spi_output.clk;
+    set spi_pico = spi_output.pico;
 }

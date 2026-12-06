@@ -1,5 +1,6 @@
 mod uart_tx;
 mod flash_reader;
+mod flash;
 
 use self::{uart_tx::_uart_tx, flash_reader::_flash_reader};
 use ready_valid::Rv;
