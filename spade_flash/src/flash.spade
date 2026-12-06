@@ -1,6 +1,7 @@
 enum State {
     Idle,
     Transfer {
+        write_byte: uint<8>,
         bits_left: uint<3>,
         c: uint<1>,
         read_byte: uint<8>,
@@ -35,9 +36,9 @@ fn s_transfer(poci: bool, write_byte: uint<8>, bits_left: uint<3>, c: uint<1>, r
             },
         },
         n: if c == 1 {
-            State::Transfer(bits_left, 0, read_byte)
+            State::Transfer(write_byte, bits_left, 0, read_byte)
         } else if bits_left > 0 {
-            State::Transfer(bits_left -. 1, 1, read_byte)
+            State::Transfer(write_byte, bits_left -. 1, 1, read_byte)
         } else {
             State::Idle
         }
@@ -58,13 +59,9 @@ pub entity spi_controller(clk: clock, rst: bool, req: Option<uint<8>>, poci: boo
                 }
             }
         },
-        State::Transfer(bits_left, c, read_byte) => s_transfer(
+        State::Transfer(write_byte, bits_left, c, read_byte) => s_transfer(
             poci,
-            match req {
-                Some(write_byte) => write_byte,
-                // unreachable
-                None => 0,
-            },
+            write_byte,
             bits_left,
             c,
             read_byte
