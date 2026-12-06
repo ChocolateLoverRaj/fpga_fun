@@ -1,0 +1,133 @@
+use std::mem::FifoWrite;
+// use protocols::spi::{SpiConfig, spi_controller};
+use super::flash;
+
+enum State {
+    Wait { clocks_left: uint<15> },
+    // Requires time between CS low and sending a command
+    SetCsLow { clocks_left: uint<1> },
+    // Send command (1 byte) + address (3 bytes)
+    Send {
+        // Byte index
+        i: uint<3>
+    },
+    // Read a byte from the flash
+    ReadByte {
+        // Byte index, stop after a certain number of bytes
+        i: uint<5>,
+    },
+    PrintByte {
+        // Byte index
+        i: uint<5>,
+        // Byte read from previous state
+        byte: uint<8>,
+    },
+    // Put CS high and stop doing stuff
+    Done,
+}
+
+struct S {
+    cs: bool,
+    req: Option<uint<8>>,
+    write: Option<uint<8>>,
+    n: State,
+}
+
+pub entity _flash_reader(
+    clk: clock,
+    rst: bool,
+    clk_416_mhz: clock,
+    spi_cs: inv bool,
+    spi_clk: inv bool,
+    spi_pico: inv bool,
+    spi_poci: bool,
+    fifo_write: FifoWrite<uint<8>>,
+) {
+    let start_addr = 0_u24;
+    decl state;
+    decl spi_output;
+    let s = match state {
+        State::Wait(clocks_left) => S {
+            cs: true,
+            req: None,
+            write: None,
+            n: if clocks_left > 0 {
+                State::Wait(clocks_left -. 1)
+            } else {
+                State::SetCsLow(0)
+            },
+        },
+        State::SetCsLow(clocks_left) => S {
+            cs: false,
+            req: None,
+            write: None,
+            n: if clocks_left > 0 {
+                State::SetCsLow(clocks_left -. 1)
+            } else {
+                State::Send(0)
+            },
+        },
+        State::Send(i) => S {
+            cs: false,
+            req: Some(match i {
+                0 => 0x0B,
+                1 => trunc(start_addr >> 16),
+                2 => trunc(start_addr >> 8),
+                3 => trunc(start_addr),
+                // dummy byte
+                4 => 0,
+                // unreachable
+                _ => 0,
+            }),
+            write: None,
+            n: if spi_output.res == None {
+                State::Send(i)
+            } else if i < 4 {
+                State::Send(i +. 1)
+            } else {
+                State::ReadByte(0)
+            }
+        },
+        State::ReadByte(i) => {
+            S {
+                cs: false,
+                req: Some(0),
+                write: None,
+                n: match spi_output.res {
+                    None => State::ReadByte(i),
+                    Some(byte) => State::PrintByte(i, byte),
+                },
+            }
+        },
+        State::PrintByte(i, byte) =>  S {
+            cs: false,
+            req: None,
+            write: Some(byte),
+            n: if fifo_write.full {
+                State::PrintByte(i, byte)
+            } else if i < 31 {
+                State::ReadByte(i +. 1)
+            } else {
+                State::Done
+            }
+        },
+        State::Done => S {
+            cs: true,
+            req: None,
+            write: None,
+            n: State::Done,
+        },
+    };
+    reg(clk) state initial(State::Wait(32400)) reset(rst: State::Wait(32400)) = s.n;
+    set spi_cs = s.cs;
+    let spi_output = inst flash::spi_controller(
+        clk,
+        rst,
+        clk_416_mhz,
+        s.req,
+        spi_poci,
+    );
+    set fifo_write.write = s.write;
+    set spi_clk = spi_output.clk;
+    set spi_pico = spi_output.pico;
+}

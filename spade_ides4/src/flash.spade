@@ -1,0 +1,72 @@
+enum State {
+    Idle,
+    Transfer {
+        write_byte: uint<8>,
+        bits_left: uint<3>,
+        c: uint<2>,
+        read_byte: uint<8>,
+    },
+}
+
+pub struct Output {
+    clk: bool,
+    pico: bool,
+    res: Option<uint<8>>,
+}
+
+struct S {
+    o: Output,
+    n: State,
+}
+
+fn s_transfer(poci: bool, write_byte: uint<8>, bits_left: uint<3>, c: uint<2>, read_byte: uint<8>) -> S {
+    let read_byte = if c > 0 {
+        read_byte
+    } else {
+        (read_byte << 1) | if poci { 1 } else { 0 }
+    };
+    S {
+        o: Output {
+            clk: c > 1,
+            pico: write_byte.as_bits()[bits_left],
+            res: if bits_left == 0 && c == 0 {
+                Some(read_byte)
+            } else {
+                None
+            },
+        },
+        n: if c > 0 {
+            State::Transfer(write_byte, bits_left, c -. 1, read_byte)
+        } else if bits_left > 0 {
+            State::Transfer(write_byte, bits_left -. 1, 3, read_byte)
+        } else {
+            State::Idle
+        }
+    }
+}
+
+pub entity spi_controller(clk: clock, rst: bool, fast_clk: clock, req: Option<uint<8>>, poci: bool) -> Output {
+    decl state;
+    let s = match state {
+        State::Idle => match req {
+            Some(byte) => s_transfer(poci, byte, 7, 3, 0),
+            None => S {
+                n: State::Idle,
+                o: Output {
+                    clk: true,
+                    pico: false,
+                    res: None,
+                }
+            }
+        },
+        State::Transfer(write_byte, bits_left, c, read_byte) => s_transfer(
+            poci,
+            write_byte,
+            bits_left,
+            c,
+            read_byte
+        )
+    };
+    reg(clk) state reset(rst: State::Idle) = s.n;
+    s.o
+}

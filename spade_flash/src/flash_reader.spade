@@ -1,5 +1,4 @@
 use std::mem::FifoWrite;
-// use protocols::spi::{SpiConfig, spi_controller};
 use super::flash;
 use ready_valid::Rv;
 
@@ -7,22 +6,16 @@ enum State {
     Wait { clocks_left: uint<15> },
     // Requires time between CS low and sending a command
     SetCsLow { clocks_left: uint<1> },
-    // Send command (1 byte) + address (3 bytes)
+    // Send command (1 byte) + address (3 bytes) + dummy byte (1 byte)
     Send {
         // Byte index
         i: uint<3>,
     },
-    // Read a byte from the flash
+    // Read 32 bytes from the flash
     ReadByte {
-        done_writing: bool,
-        // Byte index, stop after a certain number of bytes
-        i: uint<5>,
-    },
-    PrintByte {
-        // Byte index
-        i: uint<5>,
-        // Byte read from previous state
-        byte: uint<8>,
+        reqs_sent: uint<6>,
+        bytes_written: uint<6>,
+        read_caught_up: bool,
     },
     // Put CS high and stop doing stuff
     Done,
@@ -88,35 +81,44 @@ pub entity _flash_reader(
             } else if i < 4 {
                 State::Send(i +. 1)
             } else {
-                State::ReadByte(false, 0)
+                State::ReadByte(0, 0, true)
             }
         },
-        State::ReadByte(done_writing, i) => {
-            let done_writing = done_writing || ready;
+        State::ReadByte(reqs_sent, bytes_written, read_caught_up) => {
+            let can_write_byte = !read_caught_up && spi_output.byte != None && !fifo_write.full;
+            let next_bytes_written = if can_write_byte {
+                bytes_written +. 1
+            } else {
+                bytes_written
+            };
+            let next_reqs_sent = if ready && reqs_sent < 32 {
+                reqs_sent +. 1
+            } else {
+                reqs_sent
+            };
+            let next_caught_up = if ready {
+                false
+            } else {
+                read_caught_up || spi_output.byte != None
+            };
+
             S {
                 cs: false,
-                req: if !done_writing {
+                req: if next_reqs_sent < 32 {
                     Some(0)
                 } else {
                     None
                 },
-                write: None,
-                n: match (done_writing, spi_output.byte) {
-                    (true, Some(byte)) => State::PrintByte(i, byte),
-                    _ => State::ReadByte(done_writing, i),
+                write: if can_write_byte {
+                    spi_output.byte
+                } else {
+                    None
                 },
-            }
-        },
-        State::PrintByte(i, byte) =>  S {
-            cs: false,
-            req: None,
-            write: Some(byte),
-            n: if fifo_write.full {
-                State::PrintByte(i, byte)
-            } else if i < 31 {
-                State::ReadByte(false, i +. 1)
-            } else {
-                State::Done
+                n: if next_bytes_written == 32 {
+                    State::Done
+                } else {
+                    State::ReadByte(next_reqs_sent, next_bytes_written, next_caught_up)
+                },
             }
         },
         State::Done => S {
