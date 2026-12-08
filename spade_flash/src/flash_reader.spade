@@ -5,6 +5,7 @@ use ready_valid::Rv;
 enum State {
     Wait { clocks_left: uint<15> },
     // Requires time between CS low and sending a command
+    // Datasheet says at least 5 ns, so we need at least 2 clocks at 207 MHz
     SetCsLow { clocks_left: uint<1> },
     // Send command (1 byte) + address (3 bytes) + dummy byte (1 byte)
     Send {
@@ -13,9 +14,8 @@ enum State {
     },
     // Read 32 bytes from the flash
     ReadByte {
-        reqs_sent: uint<6>,
-        bytes_written: uint<6>,
-        read_caught_up: bool,
+        pending_read: bool,
+        i: uint<6>,
     },
     // Put CS high and stop doing stuff
     Done,
@@ -50,7 +50,7 @@ pub entity _flash_reader(
             n: if clocks_left != 0 {
                 State::Wait(clocks_left -. 1)
             } else {
-                State::SetCsLow(0)
+                State::SetCsLow(1)
             },
         },
         State::SetCsLow(clocks_left) => S {
@@ -81,43 +81,39 @@ pub entity _flash_reader(
             } else if i < 4 {
                 State::Send(i +. 1)
             } else {
-                State::ReadByte(0, 0, true)
+                State::ReadByte(true, 0)
             }
         },
-        State::ReadByte(reqs_sent, bytes_written, read_caught_up) => {
-            let can_write_byte = !read_caught_up && spi_output.byte != None && !fifo_write.full;
-            let next_bytes_written = if can_write_byte {
-                bytes_written +. 1
-            } else {
-                bytes_written
-            };
-            let next_reqs_sent = if ready && reqs_sent < 32 {
-                reqs_sent +. 1
-            } else {
-                reqs_sent
-            };
-            let next_caught_up = if ready {
-                false
-            } else {
-                read_caught_up || spi_output.byte != None
-            };
-
+        State::ReadByte(pending_read, i) => {
             S {
                 cs: false,
-                req: if next_reqs_sent < 32 {
+                req: if i < 32 || !pending_read {
                     Some(0)
                 } else {
                     None
                 },
-                write: if can_write_byte {
+                write: if i > 0 {
                     spi_output.byte
                 } else {
                     None
                 },
-                n: if next_bytes_written == 32 {
+                n: if i == 32 && pending_read && spi_output.byte != None {
                     State::Done
                 } else {
-                    State::ReadByte(next_reqs_sent, next_bytes_written, next_caught_up)
+                    State::ReadByte(
+                        if ready {
+                            true
+                        } else if spi_output.byte != None {
+                            false
+                        } else {
+                            pending_read
+                        },
+                        if ready {
+                            i +. 1
+                        } else {
+                            i
+                        }
+                    )
                 },
             }
         },
