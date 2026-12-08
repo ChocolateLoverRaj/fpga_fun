@@ -24,6 +24,10 @@ enum State {
     SendReadStatusAgain,
 
     ReadStatusAgain { wrote: bool },
+
+    SetCsHighForRead { clocks_left: uint<3> },
+    SetCsLowForRead { clocks_left: uint<1> },
+    SendRead { i: uint<3> },
     // Read 32 bytes from the flash
     ReadByte {
         pending_read: bool,
@@ -43,6 +47,7 @@ struct S {
 
 pub entity _flash_reader(
     clk: clock,
+    // fast_clk: clock,
     rst: bool,
     clk_shifted: clock,
     spi_cs: inv bool,
@@ -212,9 +217,50 @@ pub entity _flash_reader(
                 State::ReadStatusAgain(ready)
             } else {
                 match spi_output.byte {
-                    Some(byte) => State::Done,
+                    Some(byte) => State::SetCsHighForRead(4),
                     None => State::ReadStatusAgain(true),
                 }
+            },
+        },
+        State::SetCsHighForRead(clocks_left) => S {
+            cs: true,
+            req: None,
+            write: None,
+            n: if clocks_left == 0 {
+                State::SetCsLowForRead(1)
+            } else {
+                State::SetCsHighForRead(clocks_left -. 1)
+            }
+        },
+        State::SetCsLowForRead(clocks_left) => S {
+            cs: false,
+            req: None,
+            write: None,
+            n: if clocks_left == 0 {
+                State::SendRead(0)
+            } else {
+                State::SetCsLowForRead(clocks_left -. 1)
+            }
+        },
+        State::SendRead(i) => S {
+            cs: false,
+            req: Some(match i {
+                0 => 0x0B,
+                1 => trunc(start_addr >> 16),
+                2 => trunc(start_addr >> 8),
+                3 => trunc(start_addr),
+                // dummy byte
+                4 => 0x0,
+                // unreachable
+                _ => 0x0,
+            }),
+            write: None,
+            n: if !ready {
+                State::SendRead(i)
+            } else if i != 3 {
+                State::SendRead(i +. 1)
+            } else {
+                State::ReadByte(true, 0)
             },
         },
         State::ReadByte(pending_read, i) => {

@@ -73,6 +73,53 @@ entity top(
         FDLY: [false; 4]
     );
 
+    // let (clk_414_mhz, clk_414_mhz_inv) = port();
+    // let (clk_207_mhz, clk_207_mhz_inv) = port();
+    // let (clk_414_mhz_shifted, clk_414_mhz_shifted_inv) = port();
+    // let (fast_lock, fast_lock_inv) = port();
+    // inst gowin_primitives::rPLL::$<
+    //         FBDIV_SEL: 45,
+    //         IDIV_SEL: 2,
+    //         ODIV_SEL: 2,
+    //         FCLKIN: "27",
+    //         DYN_IDIV_SEL: "false",
+    //         DYN_FBDIV_SEL: "false",
+    //         DYN_ODIV_SEL: "false",
+    //         // Binary for 3 * 22.5
+    //         PSDA_SEL: "0101",
+    //         DYN_DA_EN: "false",
+    //         DUTYDA_SEL: "1000",
+    //         CLKOUT_FT_DIR: 1,
+    //         CLKOUTP_FT_DIR: 1,
+    //         CLKOUT_DLY_STEP: 0,
+    //         CLKOUTP_DLY_STEP: 0,
+    //         CLKFB_SEL: "internal",
+    //         CLKOUT_BYPASS: "false",
+    //         CLKOUTP_BYPASS: "false",
+    //         CLKOUTD_BYPASS: "false",
+    //         DYN_SDIV_SEL: 2,
+    //         CLKOUTD_SRC: "CLKOUT",
+    //         CLKOUTD3_SRC: "CLKOUT",
+    //         DEVICE: "GW2A-18C",
+    //     >(
+    //     CLKOUT: clk_414_mhz_inv,
+    //     CLKOUTP: clk_414_mhz_shifted_inv,
+    //     LOCK: fast_lock_inv,
+    //     RESET: rst,
+    //     CLKOUTD: clk_207_mhz_inv,
+    //     CLKOUTD3: port().1,
+    //     RESET_P: false,
+    //     CLKIN: clk,
+    //     CLKFB: false,
+    //     FBDSEL: [false; 6],
+    //     IDSEL: [false; 6],
+    //     ODSEL: [false; 6],
+    //     PSDA: [false; 4],
+    //     DUTYDA: [false; 4],
+    //     FDLY: [false; 4]
+    // );
+    // let clk_207_mhz_shifted = inst gowin_primitives::clkdiv::<"2">(clk_414_mhz_shifted, rst);
+
     decl rst_ack_for_clk;
     reg(clk) rst_req initial(false) = if rst {
         // The request should always be true while rst is true
