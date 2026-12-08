@@ -6,17 +6,30 @@ enum State {
     Wait { clocks_left: uint<15> },
     // Requires time between CS low and sending a command
     // Datasheet says at least 5 ns, so we need at least 2 clocks at 207 MHz
-    SetCsLow { clocks_left: uint<1> },
-    // Send command (1 byte) + address (3 bytes) + dummy byte (1 byte)
-    Send {
-        // Byte index
-        i: uint<3>,
-    },
+    SetCsLowForReadStatus { clocks_left: uint<1> },
+    SendReadStatus,
+    ReadStatus { wrote: bool },
+
+    // Datasheet says at least 20 ns, so we need at least 5 clocks at 207 MHz
+    SetCsHighForWriteEnable { clocks_left: uint<3> },
+    SetCsLowForWriteEnable { clocks_left: uint<1> },
+    WriteEnable,
+
+    SetCsHighForWriteStatus { clocks_left: uint<3> },
+    SetCsLowForWriteStatus { clocks_left: uint<1> },
+    WriteStatus { i: uint<1> },
+
+    SetCsHighForReadStatusAgain { clocks_left: uint<3> },
+    SetCsLowForReadStatusAgain { clocks_left: uint<3> },
+    SendReadStatusAgain,
+
+    ReadStatusAgain { wrote: bool },
     // Read 32 bytes from the flash
     ReadByte {
         pending_read: bool,
         i: uint<6>,
     },
+
     // Put CS high and stop doing stuff
     Done,
 }
@@ -50,39 +63,159 @@ pub entity _flash_reader(
             n: if clocks_left != 0 {
                 State::Wait(clocks_left -. 1)
             } else {
-                State::SetCsLow(1)
+                State::SetCsLowForReadStatus(1)
             },
         },
-        State::SetCsLow(clocks_left) => S {
+        State::SetCsLowForReadStatus(clocks_left) => S {
             cs: false,
             req: None,
             write: None,
             n: if clocks_left != 0 {
-                State::SetCsLow(clocks_left -. 1)
+                State::SetCsLowForReadStatus(clocks_left -. 1)
             } else {
-                State::Send(0)
+                State::SendReadStatus
             },
         },
-        State::Send(i) => S {
+        State::SendReadStatus => S {
+            cs: false,
+            req: Some(0x35),
+            write: None,
+            n: if !ready {
+                State::SendReadStatus
+            } else {
+                State::ReadStatus(false)
+            }
+        },
+        State::ReadStatus(sent) => S {
+            cs: false,
+            req: if !sent { Some(0x0) } else { None },
+            write: if !sent { None } else  { spi_output.byte },
+            n: if !sent {
+                State::ReadStatus(ready)
+            } else {
+                match spi_output.byte {
+                    Some(byte) => {
+                    // if byte.as_bits()[1] {
+                        if false {
+                            // Quad Enable already set
+                            State::Done
+                        } else {
+                            State::SetCsHighForWriteEnable(4)
+                        }
+                    },
+                    None => State::ReadStatus(true),
+                }
+            },
+        },
+        State::SetCsHighForWriteEnable(clocks_left) => S {
+            cs: true,
+            req: None,
+            write: None,
+            n: if clocks_left == 0 {
+                State::SetCsLowForWriteEnable(1)
+            } else {
+                State::SetCsHighForWriteEnable(clocks_left -. 1)
+            }
+        },
+        State::SetCsLowForWriteEnable(clocks_left) => S {
+            cs: false,
+            req: None,
+            write: None,
+            n: if clocks_left == 0 {
+                State::WriteEnable
+            } else {
+                State::SetCsLowForWriteEnable(clocks_left -. 1)
+            }
+        },
+        State::WriteEnable => S {
+            cs: false,
+            req: Some(0x50),
+            write: None,
+            n: if ready {
+                State::SetCsHighForWriteStatus(4)
+            } else {
+                State::WriteEnable
+            }
+        },
+        State::SetCsHighForWriteStatus(clocks_left) => S {
+            cs: true,
+            req: None,
+            write: None,
+            n: if clocks_left == 0 {
+                State::SetCsLowForWriteStatus(1)
+            } else {
+                State::SetCsHighForWriteStatus(clocks_left -. 1)
+            }
+        },
+        State::SetCsLowForWriteStatus(clocks_left) => S {
+            cs: false,
+            req: None,
+            write: None,
+            n: if clocks_left == 0 {
+                State::WriteStatus(0)
+            } else {
+                State::SetCsLowForWriteStatus(clocks_left -. 1)
+            }
+        },
+        State::WriteStatus(i) => S {
             cs: false,
             req: Some(match i {
-                0 => 0x0B,
-                1 => trunc(start_addr >> 16),
-                2 => trunc(start_addr >> 8),
-                3 => trunc(start_addr),
-                // dummy byte
-                4 => 0,
-                // unreachable
-                _ => 0,
+                // Write to bits 8..=15
+                0 => 0x31,
+                // Set QE (Quad Enable)
+                1 => 0x2,
             }),
             write: None,
             n: if !ready {
-                State::Send(i)
-            } else if i < 4 {
-                State::Send(i +. 1)
+                State::WriteStatus(i)
+            } else if i < 1 {
+                State::WriteStatus(i +. 1)
             } else {
-                State::ReadByte(true, 0)
+                State::SetCsHighForReadStatusAgain(4)
+            },
+        },
+        State::SetCsHighForReadStatusAgain(clocks_left) => S {
+            cs: true,
+            req: None,
+            write: None,
+            n: if clocks_left == 0 {
+                State::SetCsLowForReadStatusAgain(1)
+            } else {
+                State::SetCsHighForReadStatusAgain(clocks_left -. 1)
             }
+        },
+        State::SetCsLowForReadStatusAgain(clocks_left) => S {
+            cs: false,
+            req: None,
+            write: None,
+            n: if clocks_left == 0 {
+                State::SendReadStatusAgain
+            } else {
+                State::SetCsLowForReadStatusAgain(clocks_left -. 1)
+            }
+        },
+        State::SendReadStatusAgain => S {
+            cs: false,
+            req: Some(0x35),
+            write: None,
+            n: if !ready {
+                State::SendReadStatusAgain
+            } else {
+                State::ReadStatusAgain(false)
+            }
+        },
+        State::ReadStatusAgain(sent) => S {
+            cs: false,
+            req: if !sent { Some(0x0) } else { None },
+            write: if !sent { None } else { spi_output.byte },
+            n: if !sent {
+                State::ReadStatusAgain(ready)
+            } else {
+                match spi_output.byte {
+                    Some(byte) => State::Done,
+                    None => State::ReadStatusAgain(true),
+                }
+            },
         },
         State::ReadByte(pending_read, i) => {
             S {
