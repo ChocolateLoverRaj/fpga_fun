@@ -22,25 +22,18 @@ entity top(
     mspi_clk: inv bool,
     mspi_di: inout<bool>,
 ) {
+    let (clk_414_mhz, clk_414_mhz_inv) = port();
     let (clk_207_mhz, clk_207_mhz_inv) = port();
-    // We can create a shifted clock in multiples of 22.5 degrees
-    // (1 / (207 MHz)) ~ 4.8 ns since falling edge of sclk
-    // But we need to wait a minimum of 5.5 ns since the falling edge of sclk
-    // So we need to delay by ~0.7 ns after teh rising edge of sclk
-    // Using a 2 * 22.5 (67.5) degree phase shift, we can sample 5.7 ns after the falling edge of sclk,
-    // satisfying the requirement based on the datasheet
-    let (clk_shifted, clk_shifted_inv) = port();
     let (fast_lock, fast_lock_inv) = port();
     inst gowin_primitives::rPLL::$<
-            FBDIV_SEL: 22,
+            FBDIV_SEL: 45,
             IDIV_SEL: 2,
             ODIV_SEL: 2,
             FCLKIN: "27",
             DYN_IDIV_SEL: "false",
             DYN_FBDIV_SEL: "false",
             DYN_ODIV_SEL: "false",
-            // Binary for 3 * 22.5
-            PSDA_SEL: "0011",
+            PSDA_SEL: "0000",
             DYN_DA_EN: "false",
             DUTYDA_SEL: "1000",
             CLKOUT_FT_DIR: 1,
@@ -56,11 +49,11 @@ entity top(
             CLKOUTD3_SRC: "CLKOUT",
             DEVICE: "GW2A-18C",
         >(
-        CLKOUT: clk_207_mhz_inv,
-        CLKOUTP: clk_shifted_inv,
+        CLKOUT: clk_414_mhz_inv,
+        CLKOUTP: port().1,
         LOCK: fast_lock_inv,
         RESET: rst,
-        CLKOUTD: port().1,
+        CLKOUTD: clk_207_mhz_inv,
         CLKOUTD3: port().1,
         RESET_P: false,
         CLKIN: clk,
@@ -72,53 +65,6 @@ entity top(
         DUTYDA: [false; 4],
         FDLY: [false; 4]
     );
-
-    // let (clk_414_mhz, clk_414_mhz_inv) = port();
-    // let (clk_207_mhz, clk_207_mhz_inv) = port();
-    // let (clk_414_mhz_shifted, clk_414_mhz_shifted_inv) = port();
-    // let (fast_lock, fast_lock_inv) = port();
-    // inst gowin_primitives::rPLL::$<
-    //         FBDIV_SEL: 45,
-    //         IDIV_SEL: 2,
-    //         ODIV_SEL: 2,
-    //         FCLKIN: "27",
-    //         DYN_IDIV_SEL: "false",
-    //         DYN_FBDIV_SEL: "false",
-    //         DYN_ODIV_SEL: "false",
-    //         // Binary for 3 * 22.5
-    //         PSDA_SEL: "0101",
-    //         DYN_DA_EN: "false",
-    //         DUTYDA_SEL: "1000",
-    //         CLKOUT_FT_DIR: 1,
-    //         CLKOUTP_FT_DIR: 1,
-    //         CLKOUT_DLY_STEP: 0,
-    //         CLKOUTP_DLY_STEP: 0,
-    //         CLKFB_SEL: "internal",
-    //         CLKOUT_BYPASS: "false",
-    //         CLKOUTP_BYPASS: "false",
-    //         CLKOUTD_BYPASS: "false",
-    //         DYN_SDIV_SEL: 2,
-    //         CLKOUTD_SRC: "CLKOUT",
-    //         CLKOUTD3_SRC: "CLKOUT",
-    //         DEVICE: "GW2A-18C",
-    //     >(
-    //     CLKOUT: clk_414_mhz_inv,
-    //     CLKOUTP: clk_414_mhz_shifted_inv,
-    //     LOCK: fast_lock_inv,
-    //     RESET: rst,
-    //     CLKOUTD: clk_207_mhz_inv,
-    //     CLKOUTD3: port().1,
-    //     RESET_P: false,
-    //     CLKIN: clk,
-    //     CLKFB: false,
-    //     FBDSEL: [false; 6],
-    //     IDSEL: [false; 6],
-    //     ODSEL: [false; 6],
-    //     PSDA: [false; 4],
-    //     DUTYDA: [false; 4],
-    //     FDLY: [false; 4]
-    // );
-    // let clk_207_mhz_shifted = inst gowin_primitives::clkdiv::<"2">(clk_414_mhz_shifted, rst);
 
     decl rst_ack_for_clk;
     reg(clk) rst_req initial(false) = if rst {
@@ -148,11 +94,10 @@ entity top(
     // rst for clk_207_mhz logic
     let fast_rst = rst_req_for_clk_207_mhz || !fast_lock_for_clk_207_mhz;
 
-    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 32>(clk_207_mhz, fast_rst, clk, rst);
+    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_207_mhz, fast_rst, clk, rst);
 
     let (pico, pico_inv) = port();
-    // let [_, _, _, ides_poci] = gowin_primitives::ides4(clk_207_mhz, fast_rst, mspi_do, clk_414_mhz, false);
-    inst _flash_reader(clk_207_mhz, fast_rst, clk_shifted, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write);
+    inst _flash_reader(clk_207_mhz, clk_414_mhz, fast_rst, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write);
 
     inst _uart_tx(clk, rst, uart_tx, fifo_read);
 

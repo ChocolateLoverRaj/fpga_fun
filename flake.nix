@@ -39,10 +39,10 @@
             (swim.overrideAttrs (
               finalAttrs: previousAttrs: {
                 src = pkgs.fetchFromCodeberg {
-                  owner = "ChocolateLoverRaj";
+                  owner = "spade-lang";
                   repo = "swim";
-                  rev = "gowin-mspi";
-                  hash = "sha256-LB0Pqcp05Pu9es65SAog3LrWJdP3jHXBNSEEr2iiuK4=";
+                  rev = "main";
+                  hash = "sha256-g9xhGOdsvmNYrT+bnDntkI9/SaAq13rS+9Wh3hx8DVU=";
                 };
                 cargoHash = "sha256-IxEdK1bnoFXZYnTxmGI71h0WyrZ+Bu7twkUVLO7mIUo=";
               }

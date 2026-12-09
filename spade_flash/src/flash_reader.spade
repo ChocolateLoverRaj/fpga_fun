@@ -47,9 +47,8 @@ struct S {
 
 pub entity _flash_reader(
     clk: clock,
-    // fast_clk: clock,
+    fast_clk: clock,
     rst: bool,
-    clk_shifted: clock,
     spi_cs: inv bool,
     spi_clk: inv bool,
     spi_pico: inv bool,
@@ -257,7 +256,7 @@ pub entity _flash_reader(
             write: None,
             n: if !ready {
                 State::SendRead(i)
-            } else if i != 3 {
+            } else if i != 4 {
                 State::SendRead(i +. 1)
             } else {
                 State::ReadByte(true, 0)
@@ -276,7 +275,7 @@ pub entity _flash_reader(
                 } else {
                     None
                 },
-                n: if i == 32 && pending_read && spi_output.byte != None {
+                n: if i == 62 && pending_read && spi_output.byte != None {
                     State::Done
                 } else {
                     State::ReadByte(
@@ -307,8 +306,8 @@ pub entity _flash_reader(
     set spi_cs = s.cs;
     let spi_output = inst flash::spi_controller(
         clk,
+        fast_clk,
         rst,
-        clk_shifted,
         Rv(s.req, ready_inv),
         spi_poci,
     );

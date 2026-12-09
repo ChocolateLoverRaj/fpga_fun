@@ -58,7 +58,7 @@ fn s_write_byte(byte: uint<8>, i: uint<2>, ready: bool) -> S {
     }
 }
 
-pub entity _uart_tx(clk: clock, rst: bool, uart_tx: inv bool, fifo_read: FifoRead<6, uint<8>>) {
+pub entity _uart_tx(clk: clock, rst: bool, uart_tx: inv bool, fifo_read: FifoRead<7, uint<8>>) {
     let divider = b"\r\n\r\n";
     let (ready, ready_inv) = port();
     let uart_config = uart::UartConfig(
