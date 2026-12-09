@@ -72,38 +72,29 @@ fn compute_s(byte: uint<8>, bits_left: uint<3>, clk: bool) -> S {
 
 entity fast_reader(
     clk: clock,
-    fast_clk: clock,
     rst: bool,
+    cycle: bool,
     input: bool,
-    sclk: bool,
-) -> [bool; 2] {
+) -> core::mem::Ro<[bool; 2], 2, 1> {
     let (ro, wo) = inst std::mem::simple_dual_port_ram::<[bool; 2], 2>();
-    let r = ro.inst(1) read(clk, Some(if sclk { 0 } else { 1 }));
 
-    reg(fast_clk) d_in reset(rst: false) = input;
-    reg(fast_clk) sclk_now reset(rst: false) = sclk;
-    reg(fast_clk) sclk_prev reset(rst: false) = sclk_now;
+    // The input captured from last clock
+    reg(clk) input_1 reset(rst: false) = input;
+    // The cycle value captured from last clock
+    reg(clk) cycle_1 reset(rst: false) = cycle;
+    // The cycle value captured from 2 clocks ago
+    reg(clk) cycle_2 reset(rst: false) = cycle_1;
 
-    // True on the fast_clk cycle where sclk just changed (starts a new clk/sclk half-period)
-    let edge = sclk_now != sclk_prev;
+    // If this is try, this means that this cycle is now value 0 cycle
+    let new_cycle = cycle_1 != cycle_2;
 
-    // Capture first sample on the edge cycle, assemble [a, b] on the next fast_clk cycle
-    reg(fast_clk) a reset(rst: false) = if edge { d_in } else { a };
-    reg(fast_clk) pair_hold reset(rst: [false; 2]) = if !edge { [a, d_in] } else { pair_hold };
-    let w = wo.write(fast_clk, Some((if sclk { 1 } else { 0 }, pair_hold)));
-
-    // reg(clk) out_pair reset(rst: [false, false]) = pair_hold;
-
-    match r {
-        Some(p) => p,
-        None => [false, false],
-    }
+    reg(clk) value_0 reset(rst: false) = if new_cycle { input_1 } else { value_0 };
+    reg(clk) value_1 reset(rst: false) = if new_cycle { value_1 } else { input_1 };
+    let w = wo.write(clk, Some((if cycle { 1 } else { 0 }, [value_0, value_1])));
+    ro
 }
 
 pub entity spi_controller(clk: clock, fast_clk: clock, rst: bool, req: Rv<uint<8>>, poci: bool) -> Output {
-    // reg(clk_shifted) delays by 1 on clk_shifted, sync2_bool delays by 2 clk cycles
-    // reg(clk_shifted) offset_poci_reg = poci;
-    // let offset_poci = inst std::cdc::sync2_bool(clk, offset_poci_reg);
     let Rv { _data: req, ready } = req;
 
     decl state;
@@ -123,7 +114,7 @@ pub entity spi_controller(clk: clock, fast_clk: clock, rst: bool, req: Rv<uint<8
     };
     reg(clk) state reset(rst: State::default()) = s.n;
     set ready = s.ready;
-    let poci_b = inst fast_reader(clk, fast_clk, rst, poci, s.clk);
+    let poci_b = inst fast_reader(fast_clk, rst, s.clk, poci).inst(1) read(clk, Some(if s.clk { 0 } else { 1 })).unwrap_or([false; 2]);
     reg(clk) r1 = s.read_enable;
     reg(clk) r reset(rst: R(0, 0)) = if r.bits_read == 8 {
         R(0, 0)
