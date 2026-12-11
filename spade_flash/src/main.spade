@@ -23,7 +23,7 @@ entity top(
     mspi_di: inout<bool>,
 ) {
     let (clk_414_mhz, clk_414_mhz_inv) = port();
-    let (clk_207_mhz, clk_207_mhz_inv) = port();
+    let (clk_103_5_mhz, clk_103_5_mhz_inv) = port();
     let (fast_lock, fast_lock_inv) = port();
     inst gowin_primitives::rPLL::$<
             FBDIV_SEL: 45,
@@ -44,7 +44,7 @@ entity top(
             CLKOUT_BYPASS: "false",
             CLKOUTP_BYPASS: "false",
             CLKOUTD_BYPASS: "false",
-            DYN_SDIV_SEL: 1,
+            DYN_SDIV_SEL: 4,
             CLKOUTD_SRC: "CLKOUT",
             CLKOUTD3_SRC: "CLKOUT",
             DEVICE: "GW2A-18C",
@@ -53,7 +53,7 @@ entity top(
         CLKOUTP: port().1,
         LOCK: fast_lock_inv,
         RESET: rst,
-        CLKOUTD: clk_207_mhz_inv,
+        CLKOUTD: clk_103_5_mhz_inv,
         CLKOUTD3: port().1,
         RESET_P: false,
         CLKIN: clk,
@@ -77,27 +77,28 @@ entity top(
         // If rst is false and there's no ack, preseve the existing req if there is one
         rst_req
     };
-    // Provide a stable rst_req for clk_207_mhz logic to read
-    let rst_req_for_clk_207_mhz = inst std::cdc::sync2_bool(clk_207_mhz, rst_req);
-    // Provide a stable fast_lock for clk_207_mhz logic to read
-    let fast_lock_for_clk_207_mhz = inst std::cdc::sync2_bool(clk_207_mhz, fast_lock);
-    // Once the clk_207_mhz is locked, it will ack the req
-    reg(clk_207_mhz) rst_ack initial(false) = if !rst_req_for_clk_207_mhz {
+    // Provide a stable rst_req for clk_103_5_mhz logic to read
+    let rst_req_for_clk_103_5_mhz = inst std::cdc::sync2_bool(clk_103_5_mhz, rst_req);
+    // Provide a stable fast_lock for clk_103_5_mhz logic to read
+    let fast_lock_for_clk_103_5_mhz = inst std::cdc::sync2_bool(clk_103_5_mhz, fast_lock);
+    // Once the clk_103_5_mhz is locked, it will ack the req
+    reg(clk_103_5_mhz) rst_ack initial(false) = if !rst_req_for_clk_103_5_mhz {
         false
-    } else if fast_lock_for_clk_207_mhz {
+    } else if fast_lock_for_clk_103_5_mhz {
         true
     } else {
         rst_ack
     };
     // Provide a stable rst_ack for clk
     let rst_ack_for_clk = inst std::cdc::sync2_bool(clk, rst_ack);
-    // rst for clk_207_mhz logic
-    let fast_rst = rst_req_for_clk_207_mhz || !fast_lock_for_clk_207_mhz;
+    // rst for clk_103_5_mhz logic
+    let fast_rst = rst_req_for_clk_103_5_mhz || !fast_lock_for_clk_103_5_mhz;
 
-    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_207_mhz, fast_rst, clk, rst);
+    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_103_5_mhz, fast_rst, clk, rst);
 
     let (pico, pico_inv) = port();
-    inst _flash_reader(clk_207_mhz, clk_414_mhz, fast_rst, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write);
+    let clk_207_mhz = inst gowin_primitives::clkdiv::<"2">(clk_414_mhz, rst);
+    inst _flash_reader(clk_103_5_mhz, clk_207_mhz, clk_414_mhz, fast_rst, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write);
 
     inst _uart_tx(clk, rst, uart_tx, fifo_read);
 

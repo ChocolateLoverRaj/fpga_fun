@@ -1,75 +1,6 @@
 use ready_valid::Rv;
 
-struct State {
-    was_writing: bool,
-    byte: uint<8>,
-    bits_left: uint<3>,
-    // First false, then true
-    clk: bool,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            was_writing: false,
-            byte: 0,
-            bits_left: 0,
-            clk: false,
-        }
-    }
-}
-
-pub struct Output {
-    clk: bool,
-    pico: bool,
-    byte: Option<uint<8>>,
-}
-
-struct S {
-    ready: bool,
-    clk: bool,
-    pico: bool,
-    read_enable: bool,
-    n: State,
-}
-
-struct R {
-    byte: uint<8>,
-    bits_read: uint<4>,
-}
-
-fn compute_s(byte: uint<8>, bits_left: uint<3>, clk: bool) -> S {
-    S {
-        ready: bits_left == 0 && clk,
-        clk,
-        pico: byte.as_bits()[bits_left],
-        // read on the rising edge (after clk is set high)
-        read_enable: clk,
-        n: if !clk {
-            State {
-                was_writing: true,
-                byte,
-                bits_left,
-                clk: true,
-            }
-        } else if bits_left > 0 {
-            State {
-                was_writing: true,
-                byte,
-                bits_left: bits_left -. 1,
-                clk: false,
-            }
-        } else {
-            State {
-                was_writing: false,
-                byte,
-                bits_left,
-                clk,
-            }
-        }
-    }
-}
-
+/// Total delay is 2 (fast) clks (1 slow clk)
 entity fast_reader(
     clk: clock,
     rst: bool,
@@ -94,43 +25,203 @@ entity fast_reader(
     ro
 }
 
-pub entity spi_controller(clk: clock, fast_clk: clock, rst: bool, req: Rv<uint<8>>, poci: bool) -> Output {
-    let Rv { _data: req, ready } = req;
+// /// Samples the input every `clk`, to be read in batches by a clk that is 4x slower than `clk`.
+// /// Writes to slot 0 if cycle == false and slot 1 if cycle == true.
+// /// So you should read from slot 1 if cycle == false and slot 0 if cycle == true.
+// entity fast_reader_4x(
+//     slow_clk: clock,
+//     clk: clock,
+//     rst: bool,
+//     cycle: bool,
+//     input: bool,
+// ) -> [bool; 4] {
+//     // Synchronize cycle and input
+//     reg(clk) cycle_1 reset(rst: false) = cycle;
+//     reg(clk) cycle_2 reset(rst: false) = cycle_1;
+//
+//     reg(clk) input_1 reset(rst: false) = input;
+//     reg(clk) input_2 reset(rst: false) = input_1;
+//
+//
+//     reg(clk) cycle_3 reset(rst: false) = cycle_2;
+//
+//     let new_cycle = cycle_2 != cycle_3;
+//
+//     decl array;
+//     let next_array = [array[1], array[2], array[3], input_2];
+//     reg(clk) array: [bool; 4] reset(rst: [false; 4]) = next_array;
+//
+//     reg(clk) ret_val reset(rst: [false; 4]) = if new_cycle {
+//         next_array
+//     } else {
+//         ret_val
+//     };
+//
+//     reg(clk) batch_toggle reset(rst: false) = if new_cycle {
+//         !batch_toggle
+//     } else {
+//         batch_toggle
+//     };
+//     reg(slow_clk) sync_0 reset(rst: false) = batch_toggle;
+//     reg(slow_clk) sync_1 reset(rst: false) = sync_0;
+//     reg(slow_clk) sync_2 reset(rst: false) = sync_1;
+//
+//     let new_batch_in_slow = sync_1 != sync_2;
+//     reg(slow_clk) slow_samples reset(rst: [false; 4]) = if new_batch_in_slow {
+//         ret_val
+//     } else {
+//         slow_samples
+//     };
+//     slow_samples
+// }
 
-    decl state;
-    let s = if !state.was_writing {
-        match req {
-            Some(byte) => compute_s(byte, 7, false),
-            None => S {
-                ready: false,
-                clk: true,
-                pico: false,
-                read_enable: false,
-                n: state,
-            },
+
+entity fast_reader_4x(
+    slow_clk: clock,
+    clk: clock,
+    rst: bool,
+    cycle: bool,
+    input: bool,
+) -> bool {
+    reg(clk) cycle_1 reset(rst: false) = cycle;
+    let new_cycle = cycle != cycle_1;
+    reg(clk) i: uint<2> reset(rst: 0) = if new_cycle {
+        1
+    } else {
+        i +. 1
+    };
+    reg(clk) o reset(rst: false) = if i == 3 {
+        input
+    } else {
+        o
+    };
+    reg(clk) o2 = o;
+    o2
+}
+
+entity fast_writer(
+    // clock that's twice as fast as cycle and output
+    clk: clock,
+    rst: bool,
+    // toggles between false and true each slow cycle to indicate the start of a slow cycle
+    cycle: bool,
+    output: [bool; 2],
+) -> bool {
+    reg(clk) cycle_1 reset(rst: false) = cycle;
+    let new_cycle = cycle != cycle_1;
+    reg(clk) o reset(rst: true) = if new_cycle {
+        output[0]
+    } else {
+        output[1]
+    };
+    o
+}
+
+
+struct Transfer4Output {
+    out_pin: bool,
+    captured_window: [bool; 4],
+}
+
+entity transfer_4(clk: clock, clk_4: clock, rst: bool, cycle: bool, out: [bool; 4], input: bool) -> Transfer4Output {
+    reg(clk_4) cycle_1 reset(rst: false) = cycle;
+    reg(clk_4) cycle_2 reset(rst: false) = cycle_1;
+    reg(clk_4) cycle_3 reset(rst: false) = cycle_2;
+
+    let is_new_cycle_2 = cycle_2 != cycle_3;
+
+    reg(clk_4) out_1 reset(rst: [false; 4]) = out;
+    reg(clk_4) out_2 reset(rst: [false; 4]) = out_1;
+
+    reg(clk_4) out_to_use = if is_new_cycle_2 {
+        out_2
+    } else {
+        [out_to_use[1], out_to_use[2], out_to_use[3], out_to_use[0]]
+    };
+
+    decl captured_input;
+    let next_captured_input = [captured_input[1], captured_input[2], captured_input[3], input];
+    reg(clk_4) captured_input reset(rst: [false; 4]) = next_captured_input;
+
+    reg(clk_4) captured_window reset(rst: [false; 4]) = if is_new_cycle_2 {
+        next_captured_input
+    } else {
+        captured_window
+    };
+
+    reg(clk) captured_window_slo reset(rst: [false; 4]) = captured_window;
+    Transfer4Output {
+        out_pin: out_to_use[0],
+        captured_window: captured_window_slo,
+    }
+}
+
+struct State {
+    byte: uint<8>,
+    bits_left: Option<uint<3>>,
+    should_read: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            byte: 0,
+            bits_left: None,
+            should_read: false,
         }
-    } else {
-        compute_s(state.byte, state.bits_left, state.clk)
-    };
-    reg(clk) state reset(rst: State::default()) = s.n;
-    set ready = s.ready;
-    let poci_b = inst fast_reader(fast_clk, rst, s.clk, poci).inst(1) read(clk, Some(if s.clk { 0 } else { 1 })).unwrap_or([false; 2]);
-    reg(clk) r1 = s.read_enable;
-    reg(clk) r reset(rst: R(0, 0)) = if r.bits_read == 8 {
-        R(0, 0)
-    } else if r1 {
-        R((r.byte << 1) | if poci_b[1] { 1 } else { 0 }, r.bits_read +. 1)
-    } else {
-        r
-    };
+    }
+}
 
-    Output {
-        clk: s.clk,
-        pico: s.pico,
-        byte: if r.bits_read == 8 {
-            Some(r.byte)
+pub struct Output {
+    clk: bool,
+    pico: bool,
+    byte: Option<uint<8>>,
+}
+
+pub entity spi_controller(clk: clock, writer_clk: clock, fast_clk: clock, rst: bool, req: Rv<uint<8>>, poci: bool) -> Output {
+    let Rv { _data: req, ready } = req;
+    reg(clk) cycle reset(rst: false) = !cycle;
+    reg(clk) bit_i reset(rst: None) = match bit_i {
+        Some(bit_i) => if bit_i > 0 {
+            Some(bit_i -. 1)
         } else {
             None
         },
+        None => match req {
+            Some(_) => Some(7),
+            None => None,
+        },
+    };
+    set ready = bit_i == Some(0);
+    reg(clk) byte reset(rst: 0) = match (bit_i, req) {
+        (None, Some(byte)) => byte,
+        _ => byte,
+    };
+    let Transfer4Output(spi_clk, captured_window) = inst transfer_4(clk, fast_clk, rst, cycle, match bit_i {
+        Some(_) => [false, false, true, true],
+        None => [true, true, true, true],
+    }, poci);
+    let Transfer4Output(pico, _captured_window) = inst transfer_4(clk, fast_clk, rst, cycle, [match bit_i {
+        Some(bit_i) => byte.as_bits()[bit_i],
+        None => false,
+    }; 4], false);
+
+    reg(clk) bit_i_1 = bit_i;
+    reg(clk) bit_i_2 = bit_i_1;
+    reg(clk) bit_i_3 = bit_i_2;
+    reg(clk) bit_i_4 = bit_i_3;
+    reg(clk) bit_i_5 = bit_i_4;
+    reg(clk) bit_i_6 = bit_i_5;
+    let bit_i_to_use = bit_i_2;
+    reg(clk) read_byte: (uint<8>, bool) reset(rst: (0, false)) = if bit_i_to_use.is_some() {
+        ((read_byte.0 << 1) | if captured_window[3] { 1 } else { 0 }, bit_i_to_use == Some(0))
+    } else {
+        (read_byte.0, false)
+    };
+    // reg(clk) read_byte_option reset(rst: None) = if bit_i_2 == Some(0) { Some(read_byte) } else { None };
+    Output {
+        clk: spi_clk,
+        pico: pico,
+        byte: if read_byte.1 { Some(read_byte.0) } else { None },
     }
 }

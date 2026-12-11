@@ -47,6 +47,7 @@ struct S {
 
 pub entity _flash_reader(
     clk: clock,
+    writer_clk: clock,
     fast_clk: clock,
     rst: bool,
     spi_cs: inv bool,
@@ -306,6 +307,7 @@ pub entity _flash_reader(
     set spi_cs = s.cs;
     let spi_output = inst flash::spi_controller(
         clk,
+        writer_clk,
         fast_clk,
         rst,
         Rv(s.req, ready_inv),
