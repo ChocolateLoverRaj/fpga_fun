@@ -1,5 +1,123 @@
 use ready_valid::Rv;
 
+/// Total delay is 2 (fast) clks (1 slow clk)
+entity fast_reader(
+    clk: clock,
+    rst: bool,
+    cycle: bool,
+    input: bool,
+) -> core::mem::Ro<[bool; 2], 2, 1> {
+    let (ro, wo) = inst std::mem::simple_dual_port_ram::<[bool; 2], 2>();
+
+    // The input captured from last clock
+    reg(clk) input_1 reset(rst: false) = input;
+    // The cycle value captured from last clock
+    reg(clk) cycle_1 reset(rst: false) = cycle;
+    // The cycle value captured from 2 clocks ago
+    reg(clk) cycle_2 reset(rst: false) = cycle_1;
+
+    // If this is try, this means that this cycle is now value 0 cycle
+    let new_cycle = cycle_1 != cycle_2;
+
+    reg(clk) value_0 reset(rst: false) = if new_cycle { input_1 } else { value_0 };
+    reg(clk) value_1 reset(rst: false) = if new_cycle { value_1 } else { input_1 };
+    let w = wo.write(clk, Some((if cycle { 1 } else { 0 }, [value_0, value_1])));
+    ro
+}
+
+// /// Samples the input every `clk`, to be read in batches by a clk that is 4x slower than `clk`.
+// /// Writes to slot 0 if cycle == false and slot 1 if cycle == true.
+// /// So you should read from slot 1 if cycle == false and slot 0 if cycle == true.
+// entity fast_reader_4x(
+//     slow_clk: clock,
+//     clk: clock,
+//     rst: bool,
+//     cycle: bool,
+//     input: bool,
+// ) -> [bool; 4] {
+//     // Synchronize cycle and input
+//     reg(clk) cycle_1 reset(rst: false) = cycle;
+//     reg(clk) cycle_2 reset(rst: false) = cycle_1;
+//
+//     reg(clk) input_1 reset(rst: false) = input;
+//     reg(clk) input_2 reset(rst: false) = input_1;
+//
+//
+//     reg(clk) cycle_3 reset(rst: false) = cycle_2;
+//
+//     let new_cycle = cycle_2 != cycle_3;
+//
+//     decl array;
+//     let next_array = [array[1], array[2], array[3], input_2];
+//     reg(clk) array: [bool; 4] reset(rst: [false; 4]) = next_array;
+//
+//     reg(clk) ret_val reset(rst: [false; 4]) = if new_cycle {
+//         next_array
+//     } else {
+//         ret_val
+//     };
+//
+//     reg(clk) batch_toggle reset(rst: false) = if new_cycle {
+//         !batch_toggle
+//     } else {
+//         batch_toggle
+//     };
+//     reg(slow_clk) sync_0 reset(rst: false) = batch_toggle;
+//     reg(slow_clk) sync_1 reset(rst: false) = sync_0;
+//     reg(slow_clk) sync_2 reset(rst: false) = sync_1;
+//
+//     let new_batch_in_slow = sync_1 != sync_2;
+//     reg(slow_clk) slow_samples reset(rst: [false; 4]) = if new_batch_in_slow {
+//         ret_val
+//     } else {
+//         slow_samples
+//     };
+//     slow_samples
+// }
+
+
+entity fast_reader_4x(
+    slow_clk: clock,
+    clk: clock,
+    rst: bool,
+    cycle: bool,
+    input: bool,
+) -> bool {
+    reg(clk) cycle_1 reset(rst: false) = cycle;
+    let new_cycle = cycle != cycle_1;
+    reg(clk) i: uint<2> reset(rst: 0) = if new_cycle {
+        1
+    } else {
+        i +. 1
+    };
+    reg(clk) o reset(rst: false) = if i == 3 {
+        input
+    } else {
+        o
+    };
+    reg(clk) o2 = o;
+    o2
+}
+
+entity fast_writer(
+    // clock that's twice as fast as cycle and output
+    clk: clock,
+    rst: bool,
+    // toggles between false and true each slow cycle to indicate the start of a slow cycle
+    cycle: bool,
+    output: [bool; 2],
+) -> bool {
+    reg(clk) cycle_1 reset(rst: false) = cycle;
+    let new_cycle = cycle != cycle_1;
+    reg(clk) o reset(rst: true) = if new_cycle {
+        output[0]
+    } else {
+        output[1]
+    };
+    o
+}
+
+
 struct Transfer4Output {
     out_pin: bool,
     captured_window: [bool; 4],
@@ -34,7 +152,7 @@ entity transfer_4(clk: clock, clk_4: clock, rst: bool, cycle: bool, out: [bool; 
     reg(clk) captured_window_slo reset(rst: [false; 4]) = captured_window;
     Transfer4Output {
         out_pin: out_to_use[0],
-        captured_window: captured_window,
+        captured_window: captured_window_slo,
     }
 }
 
@@ -91,15 +209,19 @@ pub entity spi_controller(clk: clock, writer_clk: clock, fast_clk: clock, rst: b
     reg(clk) bit_i_1 = bit_i;
     reg(clk) bit_i_2 = bit_i_1;
     reg(clk) bit_i_3 = bit_i_2;
-    reg(clk) read_byte: uint<8> reset(rst: 0) = if bit_i_1.is_some() {
-        (read_byte << 1) | if captured_window[3] { 1 } else { 0 }
+    reg(clk) bit_i_4 = bit_i_3;
+    reg(clk) bit_i_5 = bit_i_4;
+    reg(clk) bit_i_6 = bit_i_5;
+    let bit_i_to_use = bit_i_2;
+    reg(clk) read_byte: (uint<8>, bool) reset(rst: (0, false)) = if bit_i_to_use.is_some() {
+        ((read_byte.0 << 1) | if captured_window[3] { 1 } else { 0 }, bit_i_to_use == Some(0))
     } else {
-        read_byte
+        (read_byte.0, false)
     };
-    reg(clk) output_some reset(rst: false) = bit_i_1 == Some(0);
+    // reg(clk) read_byte_option reset(rst: None) = if bit_i_2 == Some(0) { Some(read_byte) } else { None };
     Output {
         clk: spi_clk,
         pico: pico,
-        byte: if output_some { Some(read_byte) } else { None },
+        byte: if read_byte.1 { Some(read_byte.0) } else { None },
     }
 }
