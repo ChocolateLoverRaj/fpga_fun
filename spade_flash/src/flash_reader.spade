@@ -7,8 +7,8 @@ enum State {
     // Requires time between CS low and sending a command
     // Datasheet says at least 5 ns, so we need at least 2 clocks at 207 MHz
     SetCsLowForReadStatus { clocks_left: uint<1> },
-    SendReadStatus,
-    ReadStatus { wrote: bool },
+    SendReadStatus { sent: bool },
+    ReadStatus { sent: bool },
 
     // Datasheet says at least 20 ns, so we need at least 5 clocks at 207 MHz
     SetCsHighForWriteEnable { clocks_left: uint<3> },
@@ -38,6 +38,20 @@ enum State {
     Done,
 }
 
+impl State {
+    fn debug(self) -> uint<5> {
+        match self {
+            Self::Wait(_) => 0,
+            Self::SetCsLowForReadStatus(_) => 1,
+            Self::SendReadStatus(a) => 2 + zext([a].as_uint()),
+            Self::ReadStatus(a) => 4 + zext([a].as_uint()),
+            Self::SetCsHighForWriteEnable(_) => 6,
+            Self::SetCsLowForWriteStatus(_) => 7,
+            _ => 8,
+        }
+    }
+}
+
 struct S {
     cs: bool,
     req: Option<uint<8>>,
@@ -47,15 +61,16 @@ struct S {
 
 pub entity _flash_reader(
     clk: clock,
-    writer_clk: clock,
-    fast_clk: clock,
     rst: bool,
+    fast_clk: clock,
+    fast_rst: bool,
     spi_cs: inv bool,
     spi_clk: inv bool,
     spi_pico: inv bool,
     spi_poci: bool,
     fifo_write: FifoWrite<uint<8>>,
-) {
+    error: inv bool,
+) -> uint<5> {
     let (ready, ready_inv) = port();
     let start_addr = 0_u24;
     decl state;
@@ -78,15 +93,15 @@ pub entity _flash_reader(
             n: if clocks_left != 0 {
                 State::SetCsLowForReadStatus(clocks_left -. 1)
             } else {
-                State::SendReadStatus
+                State::SendReadStatus(false)
             },
         },
-        State::SendReadStatus => S {
+        State::SendReadStatus(sent) => S {
             cs: false,
-            req: Some(0x35),
+            req: if !sent { Some(0x35) } else { None },
             write: None,
-            n: if !ready {
-                State::SendReadStatus
+            n: if spi_output.byte == None {
+                State::SendReadStatus(true)
             } else {
                 State::ReadStatus(false)
             }
@@ -94,22 +109,20 @@ pub entity _flash_reader(
         State::ReadStatus(sent) => S {
             cs: false,
             req: if !sent { Some(0x0) } else { None },
-            write: if !sent { None } else  { spi_output.byte },
-            n: if !sent {
-                State::ReadStatus(ready)
-            } else {
-                match spi_output.byte {
-                    Some(byte) => {
-                    // if byte.as_bits()[1] {
-                        if false {
-                            // Quad Enable already set
-                            State::Done
-                        } else {
-                            State::SetCsHighForWriteEnable(4)
-                        }
-                    },
-                    None => State::ReadStatus(true),
-                }
+            write: spi_output.byte,
+            n: match spi_output.byte {
+                None => {
+                    State::ReadStatus(true)
+                },
+                Some(byte) => {
+                    //  byte.as_bits()[1]
+                    if false {
+                        // Quad Enable already set
+                        State::Done
+                    } else {
+                        State::SetCsHighForWriteEnable(4)
+                    }
+                },
             },
         },
         State::SetCsHighForWriteEnable(clocks_left) => S {
@@ -307,13 +320,15 @@ pub entity _flash_reader(
     set spi_cs = s.cs;
     let spi_output = inst flash::spi_controller(
         clk,
-        writer_clk,
-        fast_clk,
         rst,
+        fast_clk,
+        fast_rst,
         Rv(s.req, ready_inv),
         spi_poci,
     );
     set fifo_write.write = s.write;
     set spi_clk = spi_output.clk;
     set spi_pico = spi_output.pico;
+    set error = spi_output.error;
+    state.debug()
 }

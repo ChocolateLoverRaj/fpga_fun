@@ -1,0 +1,11 @@
+# PLL
+On a Tang Nano 20K, the clock is 27 MHz. There are two PLLs available which we can use to generate a faster clock with a specific frequency, up to 600 MHz. 
+
+PLLs don't provide stable clocks right away. Initially, they can provide garbage or no clocks. PLLs give us a lock `bool`, where if it is `true` that means that the PLL is locked and is generating stable clocks. The PLL takes a reset signal which is used to reset the PLL. 
+
+Because of this, we need to be careful about how we handle the reset signal with entities that use a PLL generated clock. The PLL will not generate valid clocks while reset is `true`. And the way registers work, they need a clock while while reset is `true` to actually reset their data. To solve this problem, we can store a pending reset in the always reliable 27 MHz clock, and pass that value to the PLL generated clock as its reset input. Then, after at least one valid PLL generated clock while reset was `true`, the PLL generated clock domain can signal back to the base clock domain that it can set reset to `false` now. 
+
+In this example, we use a PLL to generate a 108 MHz clock, which is 27 Mhz * 4. The generated clock doesn't need to be a multiple of 27 MHz. I just chose 108 Mhz so that it's easy to see LEDs change 4x faster. For each of the 27 MHz and 108 MHz clocks, we instantiate the same entity (but with a different `clk` and `rst` input). Each entity outputs to 3 LEDs. LED 0 just is on if reset is active. LEDs 1 and 2 display the 2-bit counter. For the 27 MHz entity, the counter be incremented every 1s. For the 108 MHz entity, it will be every 0.25s (4x as fast). When you hold the reset button, the 27 MHz entity has LED 0 on, indicating that its `rst == true`, and LEDs 1-2 will be off, since the counter was reset back to `0`. The 208 MHz entity will just appear frozen, because the PLL is not generating any clocks while `rst == true`, and it doesn't get reset until you *release* the reset button. Once you release the reset button, the counter for the faster counter will also be reset to `0`, and and both the counters will restart from `0` at around the same time. You will never see the reset LED for the faster counter be on because it will be on for such a small amount of time that you won't see it.
+
+## Resources
+- https://juj.github.io/gowin_fpga_code_generators/pll_calculator.html

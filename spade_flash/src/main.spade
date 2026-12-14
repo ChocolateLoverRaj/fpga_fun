@@ -1,6 +1,7 @@
 mod uart_tx;
 mod flash_reader;
 mod flash;
+mod transfer_4;
 
 use self::{uart_tx::_uart_tx, flash_reader::_flash_reader};
 use ready_valid::Rv;
@@ -97,8 +98,8 @@ entity top(
     let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_103_5_mhz, fast_rst, clk, rst);
 
     let (pico, pico_inv) = port();
-    let clk_207_mhz = inst gowin_primitives::clkdiv::<"2">(clk_414_mhz, rst);
-    inst _flash_reader(clk_103_5_mhz, clk_207_mhz, clk_414_mhz, fast_rst, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write);
+    let (error, error_inv) = port();
+    let debug = inst _flash_reader(clk_103_5_mhz, rst, clk_414_mhz, fast_rst, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write, error_inv);
 
     inst _uart_tx(clk, rst, uart_tx, fifo_read);
 
@@ -111,5 +112,12 @@ entity top(
     set mspi_wp_inv = Some(true);
     set mspi_hold_inv = Some(true);
 
-    set leds = [true; 6];
+    set leds = [
+        !error,
+        !debug.as_bits()[0],
+        !debug.as_bits()[1],
+        !debug.as_bits()[2],
+        !debug.as_bits()[3],
+        !debug.as_bits()[4]
+    ];
 }

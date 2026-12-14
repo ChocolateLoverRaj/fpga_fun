@@ -1,6 +1,7 @@
-# top = flash::spi_controller
+# top = transfer_4::transfer_4
 
-from typing import TypedDict
+import enum
+import json
 
 import cocotb
 from cocotb.clock import Clock
@@ -45,9 +46,11 @@ async def setup(dut):
     # 1. Start 10 MHz clock (100 ns period)
     cocotb.start_soon(Clock(clk, 100, unit="ns").start())
 
-    s.i.rst = False
-    s.i.poci = False
-    s.i.req._data = "None"
+    s.i.idle_out = True
+    s.i.input = True
+    s.i.in_fifo.full = False
+    s.i.out.read = "None"
+    s.i.out.num_elements = 0
 
     await reset(dut)
 
@@ -55,17 +58,53 @@ async def setup(dut):
 async def simple_test(dut):
     await setup(dut)
     s = SpadeExt(dut)
-    clk = dut.clk
 
-    s.i.req._data = "Some(0xFF)"
+    transfers = [
+        (
+            [False, False, True, True],
+            [True, True, True, False],
+        ),
+        (
+            [False, False, True, True],
+            [True, True, True, False],
+        ),
+        (
+            [False, False, True, True],
+            [True, True, True, False],
+        ),
+        (
+            [False, False, True, True],
+            [True, True, True, False],
+        ),
+        (
+            [False, False, True, True],
+            [True, True, True, False],
+        ),
+        (
+            [False, False, True, True],
+            [True, True, True, False],
+        ),
+        (
+            [False, False, True, True],
+            [True, True, True, True],
+        ),
+        (
+            [False, False, True, True],
+            [True, True, True, False],
+        ),
+    ]
 
-    poci = True
+    prev_poci = True
+    for (clk, poci) in transfers:
+        for (i, current_poci) in enumerate(poci):
+            s.i.input = prev_poci
+            if i == 0:
+                s.i.out.read = f"Some({json.dumps(clk)})"
+                s.i.out.num_elements = 1
+            else:
+                s.i.out.read = "None"
+                s.i.out.num_elements = 0
+            await step(dut)
+            prev_poci = current_poci
+    s.i.input = prev_poci
     await step(dut)
-    for _ in range(8):
-        s.i.poci = poci
-        await step(dut)
-        await step(dut)
-        poci = not poci
-
-    for _ in range(2):
-        await step(dut)

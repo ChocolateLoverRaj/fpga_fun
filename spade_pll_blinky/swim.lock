@@ -1,0 +1,5 @@
+[libraries.gowin_primitives]
+commit = "335838a5fe90d6834cc9feea6fc921d549804227"
+
+[spade]
+commit = "33831ac360f36d269b654861053f7fc6361d8656"
