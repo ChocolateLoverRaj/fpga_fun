@@ -1,0 +1,30 @@
+use std::cdc::sync2_bool;
+
+/// Generates a reset pulse for `clk_out` as soon as the PLL is locked,
+/// so that when `rst` is pulsed, registers using `clk_out` can also be reset.
+pub entity pll_reset(clk_in: clock, clk_out: clock, rst: bool, lock: bool) -> bool {
+    decl clk_out_reset_ack;
+
+    // Registers and values in the clk_in clock domain
+    let reset_ack = inst sync2_bool(clk_in, clk_out_reset_ack);
+    reg(clk_in) reset_req = if rst {
+        true
+    } else if reset_ack {
+        false
+    } else {
+        reset_req
+    };
+
+    // Registers and values in the clk_out clock domain
+    let clk_out_lock = inst sync2_bool(clk_out, lock);
+    let clk_out_reset_req = inst sync2_bool(clk_out, reset_req);
+    reg(clk_out) clk_out_reset_ack = if !clk_out_reset_req {
+        false
+    } else if clk_out_lock {
+        true
+    } else {
+        clk_out_reset_ack
+    };
+
+    clk_out_reset_req || !clk_out_lock
+}

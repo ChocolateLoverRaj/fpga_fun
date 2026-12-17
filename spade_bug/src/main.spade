@@ -1,0 +1,99 @@
+mod uart_tx;
+mod flash_reader;
+mod pll_reset;
+mod flash;
+mod transfer_4;
+mod transfer;
+
+use self::{uart_tx::_uart_tx, flash_reader::_flash_reader};
+// use ready_valid::Rv;
+
+#[no_mangle(all)]
+entity top(
+    clk: clock,
+    rst: bool,
+    leds: inv [bool; 6],
+    uart_tx: inv bool,
+    uart_rx: bool,
+    mspi_cs: inv bool,
+    // Currently, using inout<bool> but then always using it in input mode breaks things.
+    // So just use an input instead of tri-state
+    // mspi_do: inout<bool>,
+    mspi_do: bool,
+    mspi_wp: inout<bool>,
+    mspi_hold: inout<bool>,
+    mspi_clk: inv bool,
+    mspi_di: inout<bool>,
+) {
+    let (clk_414_mhz, clk_414_mhz_inv) = port();
+    let (clk_103_5_mhz, clk_103_5_mhz_inv) = port();
+    let (lock, lock_inv) = port();
+    unsafe {inst gowin_primitives::rPLL::$<
+            FBDIV_SEL: 45,
+            IDIV_SEL: 2,
+            ODIV_SEL: 2,
+            FCLKIN: "27",
+            DYN_IDIV_SEL: "false",
+            DYN_FBDIV_SEL: "false",
+            DYN_ODIV_SEL: "false",
+            PSDA_SEL: "0000",
+            DYN_DA_EN: "false",
+            DUTYDA_SEL: "1000",
+            CLKOUT_FT_DIR: 1,
+            CLKOUTP_FT_DIR: 1,
+            CLKOUT_DLY_STEP: 0,
+            CLKOUTP_DLY_STEP: 0,
+            CLKFB_SEL: "internal",
+            CLKOUT_BYPASS: "false",
+            CLKOUTP_BYPASS: "false",
+            CLKOUTD_BYPASS: "false",
+            DYN_SDIV_SEL: 4,
+            CLKOUTD_SRC: "CLKOUT",
+            CLKOUTD3_SRC: "CLKOUT",
+            DEVICE: "GW2A-18C",
+        >(
+        CLKOUT: clk_414_mhz_inv,
+        CLKOUTP: port().1,
+        LOCK: lock_inv,
+        RESET: rst,
+        CLKOUTD: clk_103_5_mhz_inv,
+        CLKOUTD3: port().1,
+        RESET_P: false,
+        CLKIN: clk,
+        CLKFB: false,
+        FBDSEL: [false; 6],
+        IDSEL: [false; 6],
+        ODSEL: [false; 6],
+        PSDA: [false; 4],
+        DUTYDA: [false; 4],
+        FDLY: [false; 4]
+    ) };
+    let clk_414_mhz_rst = inst pll_reset::pll_reset(clk, clk_414_mhz, rst, lock);
+    let clk_103_5_mhz_rst = inst pll_reset::pll_reset(clk, clk_103_5_mhz, rst, lock);
+
+    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_103_5_mhz, clk_103_5_mhz_rst, clk, rst);
+
+    let (pico, pico_inv) = port();
+    let (error, error_inv) = port();
+    let debug = inst _flash_reader(clk_103_5_mhz, clk_103_5_mhz_rst, clk_414_mhz, clk_414_mhz_rst, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write, error_inv);
+
+    inst _uart_tx(clk, rst, uart_tx, fifo_read);
+
+    let (mspi_di, mspi_di_inv) = mspi_di.read_write();
+    // let (mspi_do, mspi_do_inv) = mspi_do.read_write();
+    let (mspi_wp, mspi_wp_inv) = mspi_wp.read_write();
+    let (mspi_hold, mspi_hold_inv) = mspi_hold.read_write();
+
+    set mspi_di_inv = Some(pico);
+    set mspi_wp_inv = Some(true);
+    set mspi_hold_inv = Some(true);
+
+    set leds = [
+        !error,
+        !debug.as_bits()[0],
+        !debug.as_bits()[1],
+        !debug.as_bits()[2],
+        !debug.as_bits()[3],
+        !debug.as_bits()[4]
+    ];
+}

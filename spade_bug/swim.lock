@@ -1,0 +1,14 @@
+[libraries.gowin_primitives]
+commit = "ed1c8a29157347a00b15a28996642dc5e387e7bc"
+
+[libraries.nstd]
+commit = "b4ab090500635bd1391dd28abe0a4aafa8980d7d"
+
+[libraries.protocols]
+commit = "8dbb4fd4ab5b4871bdb1685a964263e58b56034a"
+
+[libraries.ready_valid]
+commit = "3c3bfbcb4755d0b1a865c3ab75c17b21582b8ec8"
+
+[spade]
+commit = "63cccaa76d34bbca2ee37d130a075eb9c2cf864c"

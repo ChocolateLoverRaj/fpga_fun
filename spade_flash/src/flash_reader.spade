@@ -1,6 +1,6 @@
 use std::mem::FifoWrite;
 use super::flash;
-use ready_valid::Rv;
+// use ready_valid::Rv;
 
 enum State {
     Wait { clocks_left: uint<15> },
@@ -13,25 +13,25 @@ enum State {
     // Datasheet says at least 20 ns, so we need at least 5 clocks at 207 MHz
     SetCsHighForWriteEnable { clocks_left: uint<3> },
     SetCsLowForWriteEnable { clocks_left: uint<1> },
-    WriteEnable,
+    WriteEnable { sent: bool },
 
     SetCsHighForWriteStatus { clocks_left: uint<3> },
     SetCsLowForWriteStatus { clocks_left: uint<1> },
-    WriteStatus { i: uint<1> },
+    WriteStatus { i: uint<1>, sent: bool },
 
     SetCsHighForReadStatusAgain { clocks_left: uint<3> },
     SetCsLowForReadStatusAgain { clocks_left: uint<3> },
-    SendReadStatusAgain,
+    SendReadStatusAgain { sent: bool },
 
     ReadStatusAgain { wrote: bool },
 
     SetCsHighForRead { clocks_left: uint<3> },
     SetCsLowForRead { clocks_left: uint<1> },
-    SendRead { i: uint<3> },
+    SendRead { i: uint<3>, sent: bool, },
     // Read 32 bytes from the flash
     ReadByte {
-        pending_read: bool,
-        i: uint<6>,
+        bytes_sent: uint<6>,
+        bytes_received: uint<6>,
     },
 
     // Put CS high and stop doing stuff
@@ -39,7 +39,7 @@ enum State {
 }
 
 impl State {
-    fn debug(self) -> uint<5> {
+    fn debug(self) -> uint<6> {
         match self {
             Self::Wait(_) => 0,
             Self::SetCsLowForReadStatus(_) => 1,
@@ -47,6 +47,7 @@ impl State {
             Self::ReadStatus(a) => 4 + zext([a].as_uint()),
             Self::SetCsHighForWriteEnable(_) => 6,
             Self::SetCsLowForWriteStatus(_) => 7,
+            Self::Done => 63,
             _ => 8,
         }
     }
@@ -65,12 +66,12 @@ pub entity _flash_reader(
     fast_clk: clock,
     fast_rst: bool,
     spi_cs: inv bool,
-    spi_clk: inv bool,
-    spi_pico: inv bool,
-    spi_poci: bool,
+    clk_pin: inv bool,
+    data_pins_write: inv [Option<bool>; 4],
+    data_pins_read: [Option<bool>; 4],
     fifo_write: FifoWrite<uint<8>>,
-    error: inv bool,
-) -> uint<5> {
+
+) -> uint<6> {
     let (ready, ready_inv) = port();
     let start_addr = 0_u24;
     decl state;
@@ -101,7 +102,7 @@ pub entity _flash_reader(
             req: if !sent { Some(0x35) } else { None },
             write: None,
             n: if spi_output.byte == None {
-                State::SendReadStatus(true)
+                State::SendReadStatus(sent || ready)
             } else {
                 State::ReadStatus(false)
             }
@@ -112,7 +113,7 @@ pub entity _flash_reader(
             write: spi_output.byte,
             n: match spi_output.byte {
                 None => {
-                    State::ReadStatus(true)
+                    State::ReadStatus(sent || ready)
                 },
                 Some(byte) => {
                     //  byte.as_bits()[1]
@@ -140,19 +141,19 @@ pub entity _flash_reader(
             req: None,
             write: None,
             n: if clocks_left == 0 {
-                State::WriteEnable
+                State::WriteEnable(false)
             } else {
                 State::SetCsLowForWriteEnable(clocks_left -. 1)
             }
         },
-        State::WriteEnable => S {
+        State::WriteEnable(sent) => S {
             cs: false,
-            req: Some(0x50),
+            req: if !sent { Some(0x50) } else { None },
             write: None,
-            n: if ready {
+            n: if sent && spi_output.byte != None {
                 State::SetCsHighForWriteStatus(4)
             } else {
-                State::WriteEnable
+                State::WriteEnable(sent || ready)
             }
         },
         State::SetCsHighForWriteStatus(clocks_left) => S {
@@ -170,24 +171,28 @@ pub entity _flash_reader(
             req: None,
             write: None,
             n: if clocks_left == 0 {
-                State::WriteStatus(0)
+                State::WriteStatus(0, false)
             } else {
                 State::SetCsLowForWriteStatus(clocks_left -. 1)
             }
         },
-        State::WriteStatus(i) => S {
+        State::WriteStatus(i, sent) => S {
             cs: false,
-            req: Some(match i {
+            req: if !sent {
+                Some(match i {
                 // Write to bits 8..=15
                 0 => 0x31,
                 // Set QE (Quad Enable)
                 1 => 0x2,
-            }),
+            })
+            } else {
+                None
+            },
             write: None,
-            n: if !ready {
-                State::WriteStatus(i)
+            n: if spi_output.byte == None {
+                State::WriteStatus(i, sent || ready)
             } else if i < 1 {
-                State::WriteStatus(i +. 1)
+                State::WriteStatus(i +. 1, false)
             } else {
                 State::SetCsHighForReadStatusAgain(4)
             },
@@ -207,17 +212,17 @@ pub entity _flash_reader(
             req: None,
             write: None,
             n: if clocks_left == 0 {
-                State::SendReadStatusAgain
+                State::SendReadStatusAgain(false)
             } else {
                 State::SetCsLowForReadStatusAgain(clocks_left -. 1)
             }
         },
-        State::SendReadStatusAgain => S {
+        State::SendReadStatusAgain(sent) => S {
             cs: false,
-            req: Some(0x35),
+            req: if !sent { Some(0x35) } else { None },
             write: None,
-            n: if !ready {
-                State::SendReadStatusAgain
+            n: if spi_output.byte == None {
+                State::SendReadStatusAgain(sent || ready)
             } else {
                 State::ReadStatusAgain(false)
             }
@@ -250,61 +255,59 @@ pub entity _flash_reader(
             req: None,
             write: None,
             n: if clocks_left == 0 {
-                State::SendRead(0)
+                State::SendRead(0, false)
             } else {
                 State::SetCsLowForRead(clocks_left -. 1)
             }
         },
-        State::SendRead(i) => S {
+        State::SendRead(i, sent) => S {
             cs: false,
-            req: Some(match i {
-                0 => 0x0B,
-                1 => trunc(start_addr >> 16),
-                2 => trunc(start_addr >> 8),
-                3 => trunc(start_addr),
-                // dummy byte
-                4 => 0x0,
-                // unreachable
-                _ => 0x0,
-            }),
-            write: None,
-            n: if !ready {
-                State::SendRead(i)
-            } else if i != 4 {
-                State::SendRead(i +. 1)
+            req: if !sent {
+                Some(match i {
+                    0 => 0x0B,
+                    1 => trunc(start_addr >> 16),
+                    2 => trunc(start_addr >> 8),
+                    3 => trunc(start_addr),
+                    // dummy byte
+                    4 => 0x0,
+                    // unreachable
+                    _ => 0x0,
+                })
             } else {
-                State::ReadByte(true, 0)
+                None
+            },
+            write: None,
+            n: if spi_output.byte == None {
+                State::SendRead(i, sent || ready)
+            } else if i != 4 {
+                State::SendRead(i +. 1, false)
+            } else {
+                State::ReadByte(0, 0)
             },
         },
-        State::ReadByte(pending_read, i) => {
+        State::ReadByte(bytes_sent, bytes_received) => {
             S {
                 cs: false,
-                req: if i < 32 || !pending_read {
+                req: if bytes_sent < 62 {
                     Some(0)
                 } else {
                     None
                 },
-                write: if i > 0 {
-                    spi_output.byte
-                } else {
-                    None
-                },
-                n: if i == 62 && pending_read && spi_output.byte != None {
+                write: spi_output.byte,
+                n: if bytes_sent == 62 && bytes_received == 62 {
                     State::Done
                 } else {
                     State::ReadByte(
-                        if ready {
-                            true
-                        } else if spi_output.byte != None {
-                            false
+                        if !(ready && bytes_sent < 62) {
+                            bytes_sent
                         } else {
-                            pending_read
+                            bytes_sent +. 1
                         },
-                        if ready {
-                            i +. 1
+                        if spi_output.byte == None {
+                            bytes_received
                         } else {
-                            i
-                        }
+                            bytes_received +. 1
+                        },
                     )
                 },
             }
@@ -323,12 +326,12 @@ pub entity _flash_reader(
         rst,
         fast_clk,
         fast_rst,
+        clk_pin,
+        data_pins_write,
+        data_pins_read,
         Rv(s.req, ready_inv),
-        spi_poci,
     );
     set fifo_write.write = s.write;
-    set spi_clk = spi_output.clk;
-    set spi_pico = spi_output.pico;
-    set error = spi_output.error;
     state.debug()
+    // zext(spi_output.debug)
 }

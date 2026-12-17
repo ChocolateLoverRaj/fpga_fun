@@ -1,0 +1,61 @@
+use std::mem::{FifoRead, FifoWrite};
+
+struct Transferring {
+    array: [bool; 4],
+    left: uint<2>,
+}
+
+struct Output {
+    out_pin: bool,
+    error: bool,
+}
+
+pub entity transfer_4(
+    clk: clock,
+    rst: bool,
+    out: FifoRead<2, [bool; 4]>,
+    idle_out: bool,
+    input: bool,
+    in_fifo: FifoWrite<[bool; 4]>
+) -> Output {
+    decl transferring;
+    let (next_transferring, ack) = match (transferring, out.read) {
+        (None, Some(out)) => (Some(Transferring {
+            array: out,
+            left: 3
+        }), true),
+        (Some(Transferring(_, 0)), Some(out)) => (Some(Transferring {
+            array: out,
+            left: 3
+        }), true),
+        (Some(Transferring(_, 0)), None) => (None, false),
+        (Some(transferring), _) => (Some(Transferring {
+                array: [transferring.array[1], transferring.array[2], transferring.array[3], transferring.array[0]],
+                left: transferring.left -. 1,
+        }), false),
+        (None, None) => (transferring, false),
+    };
+    reg(clk) transferring reset(rst: None) = next_transferring;
+    set out.ack = ack;
+
+    decl captured_input;
+    let next_captured_input = [captured_input[1], captured_input[2], captured_input[3], input];
+    reg(clk) captured_input reset(rst: [false; 4]) = next_captured_input;
+
+    let write = match transferring {
+        Some(Transferring(_, 0)) => Some(next_captured_input),
+        _ => None,
+    };
+    set in_fifo.write = write;
+
+    let out_pin = match transferring {
+        Some(transferring) => transferring.array[0],
+        None => idle_out,
+    };
+    reg(clk) error reset(rst: false) = error || (write.is_some() && in_fifo.full);
+
+    Output {
+        out_pin,
+        error,
+    }
+}

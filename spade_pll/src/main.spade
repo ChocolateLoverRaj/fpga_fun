@@ -67,7 +67,7 @@ entity top(
         FDLY: [false; 4]
     );
     decl reset_ack;
-    reg(clk) reset_flag reset(rst: false) = if rst {
+    reg(clk) reset_flag = if rst {
         true
     } else if reset_ack {
         false

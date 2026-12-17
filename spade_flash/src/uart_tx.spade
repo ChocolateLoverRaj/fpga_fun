@@ -1,6 +1,6 @@
 use std::mem::FifoRead;
 use protocols::uart;
-use ready_valid::Rv;
+// use ready_valid::Rv;
 
 fn to_hex(n: uint<4>) -> uint<8> {
     match n {

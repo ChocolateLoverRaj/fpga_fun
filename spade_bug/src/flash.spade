@@ -1,0 +1,105 @@
+// use ready_valid::Rv;
+use super::transfer_4::transfer_4;
+use std::mem::fifo;
+
+struct State {
+    byte: uint<8>,
+    bits_left: Option<uint<3>>,
+    should_read: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            byte: 0,
+            bits_left: None,
+            should_read: false,
+        }
+    }
+}
+
+pub struct Output {
+    clk: bool,
+    pico: bool,
+    byte: Option<uint<8>>,
+    error: bool,
+}
+
+pub entity spi_controller(
+    clk: clock,
+    rst: bool,
+    fast_clk: clock,
+    fast_rst: bool,
+    req: Rv<uint<8>>,
+    poci: bool
+) -> Output {
+    let Rv { _payload: req, is_ready: ready } = req;
+    reg(clk) cycle reset(rst: false) = !cycle;
+    reg(clk) bit_i reset(rst: None) = match bit_i {
+        Some(bit_i) => if bit_i > 0 {
+            Some(bit_i -. 1)
+        } else {
+            None
+        },
+        None => match req {
+            Some(_) => Some(7),
+            None => None,
+        },
+    };
+    set ready = bit_i == Some(0);
+    reg(clk) byte reset(rst: 0) = match (bit_i, req) {
+        (None, Some(byte)) => byte,
+        _ => byte,
+    };
+
+    let (clk_write, clk_read) = inst fifo::<_, 2>(clk, rst, fast_clk, fast_rst);
+    let (poci_write, poci_read) = inst fifo::<_, 2>(fast_clk, fast_rst, clk, rst);
+    // set poci_read.ack = poci_read.read.is_some();
+    set poci_read.ack = true;
+    let clk_write_write = match bit_i {
+        Some(_) => Some([false, false, true, true]),
+        None => None,
+    };
+    set clk_write.write = clk_write_write;
+    let spi_clk = inst transfer_4(fast_clk, fast_rst, clk_read, true, poci, poci_write);
+    let (pico_out_write, pico_out_read) = inst fifo::<_, 2>(clk, rst, fast_clk, fast_rst);
+    let (dummy_write, dummy_read) = inst fifo::<_, 2>(fast_clk, fast_rst, clk, rst);
+    let pico_out_write_write = match bit_i {
+        Some(bit_i) => Some([byte.as_bits()[bit_i]; 4]),
+        None => None,
+    };
+    set pico_out_write.write = pico_out_write_write;
+    set dummy_read.ack = true;
+    let pico_output = inst transfer_4(fast_clk, fast_rst, pico_out_read, false, false, dummy_write);
+
+    let poci_bit = match poci_read.read {
+        Some(captured_window) => Some(captured_window[3]),
+        None => None,
+    };
+    reg(clk) rx_byte: uint<8> reset(rst: 0) = match poci_bit {
+        Some(bit) => (rx_byte << 1) | if bit { 1 } else { 0 },
+        None => rx_byte,
+    };
+    reg(clk) bits_read: uint<3> reset(rst: 0) = if poci_bit.is_some() {
+        bits_read +. 1
+    } else {
+        bits_read
+    };
+
+    let out_byte = if bits_read == 7 && poci_bit.is_some() {
+        Some(rx_byte)
+    } else {
+        None
+    };
+
+    let pico_out_overflow = pico_out_write.full && pico_out_write_write.is_some();
+    let clk_write_overflow = clk_write.full && clk_write_write.is_some();
+    reg(clk) error reset(rst: false) = error;
+
+    Output {
+        clk: spi_clk.out_pin,
+        pico: pico_output.out_pin,
+        byte: out_byte,
+        error: spi_clk.error || error,
+    }
+}

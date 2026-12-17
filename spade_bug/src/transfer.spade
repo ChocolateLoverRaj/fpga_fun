@@ -1,0 +1,59 @@
+use std::mem::{FifoRead, FifoWrite};
+
+pub struct Pin {
+    read: Option<bool>,
+    write: inv Option<bool>,
+}
+
+struct State {
+    req: [[Option<bool>; 4]; 4],
+    i: uint<2>,
+}
+
+pub entity transfer(
+    clk: clock,
+    rst: bool,
+    clk_pin: inv bool,
+    data_pins_write: inv [Option<bool>; 4],
+    data_pins_read: [Option<bool>; 4],
+    req: FifoRead<2, [[Option<bool>; 4]; 4]>,
+    res: FifoWrite<[Option<bool>; 4]>,
+) {
+    decl state;
+    let can_start_req = match state {
+        Some(state) => state.i == 3,
+        None => true,
+    } && !res.full;
+    reg(clk) state: Option<State> reset(rst: None) = match (can_start_req, req.read, state) {
+        (true, Some(req), _) => Some(State {
+            i: 0,
+            req,
+        }),
+        (_, _, Some(state)) => if state.i < 3 {
+            Some(State {
+                i: state.i +. 1,
+                req: state.req,
+            })
+        } else {
+            None
+        },
+        _ => None,
+    };
+    set clk_pin = match state {
+        None => true,
+        Some(state) => match state.i {
+            0 => false,
+            1 => false,
+            2 => true,
+            3 => true,
+        },
+    };
+    set data_pins_write = match state {
+        None => [None; 4],
+        Some(state) => state.req[state.i],
+    };
+    set res.write = match state {
+        Some(State { i: 3, req: _ }) => Some(data_pins_read),
+        _ => None,
+    };
+}

@@ -1,28 +1,18 @@
-use ready_valid::Rv;
-use super::transfer_4::transfer_4;
+use super::transfer::transfer;
 use std::mem::fifo;
 
 struct State {
     byte: uint<8>,
-    bits_left: Option<uint<3>>,
-    should_read: bool,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            byte: 0,
-            bits_left: None,
-            should_read: false,
-        }
-    }
+    bits_left: uint<3>,
 }
 
 pub struct Output {
-    clk: bool,
-    pico: bool,
     byte: Option<uint<8>>,
-    error: bool,
+    debug: uint<3>,
+}
+
+struct S {
+    n: Option<State>,
 }
 
 pub entity spi_controller(
@@ -30,70 +20,80 @@ pub entity spi_controller(
     rst: bool,
     fast_clk: clock,
     fast_rst: bool,
+    clk_pin: inv bool,
+    data_pins_write: inv [Option<bool>; 4],
+    data_pins_read: [Option<bool>; 4],
     req: Rv<uint<8>>,
-    poci: bool
 ) -> Output {
-    let Rv { _data: req, ready } = req;
-    reg(clk) cycle reset(rst: false) = !cycle;
-    reg(clk) bit_i reset(rst: None) = match bit_i {
-        Some(bit_i) => if bit_i > 0 {
-            Some(bit_i -. 1)
-        } else {
-            None
-        },
-        None => match req {
-            Some(_) => Some(7),
+    let (bit_req_tx, bit_req_rx) = inst fifo::<[Option<bool>; 4], 2>(clk, rst, fast_clk, fast_rst);
+    let (bit_res_tx, bit_res_rx) = inst fifo::<[Option<bool>; 4], 2>(fast_clk, fast_rst, clk, rst);
+
+    reg(clk) state reset(rst: None) = match state {
+        None => match req._payload {
+            Some(byte) => Some(State {
+                byte,
+                bits_left: 7
+            }),
             None => None,
         },
+        Some(state) => if !bit_req_tx.full {
+            if state.bits_left > 0 {
+                Some(State {
+                    byte: state.byte,
+                    bits_left: state.bits_left -. 1,
+                })
+            } else {
+                None
+            }
+        } else {
+            Some(state)
+        }
     };
-    set ready = bit_i == Some(0);
-    reg(clk) byte reset(rst: 0) = match (bit_i, req) {
-        (None, Some(byte)) => byte,
-        _ => byte,
+    set req.is_ready = state.is_none();
+    set bit_req_tx.write = match state {
+        Some(state) => {
+            Some([
+                Some(state.byte.as_bits()[state.bits_left]),
+                None,
+                None,
+                None,
+            ])
+        },
+        None => None,
     };
 
-    let (clk_write, clk_read) = inst fifo::<_, 2>(clk, rst, fast_clk, fast_rst);
-    let (poci_write, poci_read) = inst fifo::<_, 2>(fast_clk, fast_rst, clk, rst);
-    // set poci_read.ack = poci_read.read.is_some();
-    set poci_read.ack = true;
-    set clk_write.write = match bit_i {
-        Some(_) => Some([false, false, true, true]),
-        None => None,
-    };
-    let spi_clk = inst transfer_4(fast_clk, fast_rst, clk_read, true, poci, poci_write);
-    let (pico_out_write, pico_out_read) = inst fifo::<_, 2>(clk, rst, fast_clk, fast_rst);
-    let (dummy_write, dummy_read) = inst fifo::<_, 2>(fast_clk, fast_rst, clk, rst);
-    set pico_out_write.write = match bit_i {
-        Some(bit_i) => Some([byte.as_bits()[bit_i]; 4]),
-        None => None,
-    };
-    set dummy_read.ack = true;
-    let pico_output = inst transfer_4(fast_clk, fast_rst, pico_out_read, false, false, dummy_write);
+    inst transfer(
+        fast_clk,
+        fast_rst,
+        clk_pin,
+        data_pins_write,
+        data_pins_read,
+        bit_req_rx,
+        bit_res_tx,
+    );
 
-    let poci_bit = match poci_read.read {
-        Some(captured_window) => Some(captured_window[3]),
-        None => None,
+    reg(clk) rx_byte reset(rst: 0_u8) = match bit_res_rx.read {
+        Some([_, bit, _, _]) => {
+            let bit = bit.unwrap_or(false);
+            (rx_byte << 1) | if bit { 1 } else { 0 }
+        },
+        None => rx_byte,
     };
-    reg(clk) byte: uint<8> reset(rst: 0) = match poci_bit {
-        Some(bit) => (byte << 1) | if bit { 1 } else { 0 },
-        None => byte,
-    };
-    reg(clk) bits_read: uint<3> reset(rst: 0) = if poci_bit.is_some() {
-        bits_read +. 1
+    set bit_res_rx.ack = bit_res_rx.read.is_some();
+    reg(clk) rx_count reset(rst: 0_u3) = if bit_res_rx.read.is_some() {
+        rx_count +. 1
     } else {
-        bits_read
+        rx_count
     };
-
-    let out_byte = if bits_read == 7 && poci_bit.is_some() {
-        Some(byte)
+    reg(clk) rx_valid reset(rst: false) = rx_count == 7 && bit_res_rx.read.is_some();
+    let out_byte = if rx_valid {
+        Some(rx_byte)
     } else {
         None
     };
 
     Output {
-        clk: spi_clk.out_pin,
-        pico: pico_output.out_pin,
         byte: out_byte,
-        error: spi_clk.error,
+        debug: rx_count,
     }
 }

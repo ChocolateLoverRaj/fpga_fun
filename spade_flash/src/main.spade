@@ -1,10 +1,11 @@
 mod uart_tx;
 mod flash_reader;
+mod pll_reset;
 mod flash;
 mod transfer_4;
+mod transfer;
 
 use self::{uart_tx::_uart_tx, flash_reader::_flash_reader};
-use ready_valid::Rv;
 
 #[no_mangle(all)]
 entity top(
@@ -14,10 +15,7 @@ entity top(
     uart_tx: inv bool,
     uart_rx: bool,
     mspi_cs: inv bool,
-    // Currently, using inout<bool> but then always using it in input mode breaks things.
-    // So just use an input instead of tri-state
-    // mspi_do: inout<bool>,
-    mspi_do: bool,
+    mspi_do: inout<bool>,
     mspi_wp: inout<bool>,
     mspi_hold: inout<bool>,
     mspi_clk: inv bool,
@@ -25,11 +23,12 @@ entity top(
 ) {
     let (clk_414_mhz, clk_414_mhz_inv) = port();
     let (clk_103_5_mhz, clk_103_5_mhz_inv) = port();
-    let (fast_lock, fast_lock_inv) = port();
-    inst gowin_primitives::rPLL::$<
-            FBDIV_SEL: 45,
-            IDIV_SEL: 2,
-            ODIV_SEL: 2,
+    let (lock, lock_inv) = port();
+    unsafe {
+        inst gowin_primitives::rPLL::$<
+            FBDIV_SEL: 3,
+            IDIV_SEL: 0,
+            ODIV_SEL: 8,
             FCLKIN: "27",
             DYN_IDIV_SEL: "false",
             DYN_FBDIV_SEL: "false",
@@ -50,74 +49,61 @@ entity top(
             CLKOUTD3_SRC: "CLKOUT",
             DEVICE: "GW2A-18C",
         >(
-        CLKOUT: clk_414_mhz_inv,
-        CLKOUTP: port().1,
-        LOCK: fast_lock_inv,
-        RESET: rst,
-        CLKOUTD: clk_103_5_mhz_inv,
-        CLKOUTD3: port().1,
-        RESET_P: false,
-        CLKIN: clk,
-        CLKFB: false,
-        FBDSEL: [false; 6],
-        IDSEL: [false; 6],
-        ODSEL: [false; 6],
-        PSDA: [false; 4],
-        DUTYDA: [false; 4],
-        FDLY: [false; 4]
-    );
-
-    decl rst_ack_for_clk;
-    reg(clk) rst_req initial(false) = if rst {
-        // The request should always be true while rst is true
-        true
-    } else if rst_ack_for_clk {
-        // If rst is false, then clear the req if there is ack
-        false
-    } else {
-        // If rst is false and there's no ack, preseve the existing req if there is one
-        rst_req
+            CLKOUT: clk_414_mhz_inv,
+            CLKOUTP: port().1,
+            LOCK: lock_inv,
+            RESET: rst,
+            CLKOUTD: clk_103_5_mhz_inv,
+            CLKOUTD3: port().1,
+            RESET_P: false,
+            CLKIN: clk,
+            CLKFB: false,
+            FBDSEL: [false; 6],
+            IDSEL: [false; 6],
+            ODSEL: [false; 6],
+            PSDA: [false; 4],
+            DUTYDA: [false; 4],
+            FDLY: [false; 4]
+        )
     };
-    // Provide a stable rst_req for clk_103_5_mhz logic to read
-    let rst_req_for_clk_103_5_mhz = inst std::cdc::sync2_bool(clk_103_5_mhz, rst_req);
-    // Provide a stable fast_lock for clk_103_5_mhz logic to read
-    let fast_lock_for_clk_103_5_mhz = inst std::cdc::sync2_bool(clk_103_5_mhz, fast_lock);
-    // Once the clk_103_5_mhz is locked, it will ack the req
-    reg(clk_103_5_mhz) rst_ack initial(false) = if !rst_req_for_clk_103_5_mhz {
-        false
-    } else if fast_lock_for_clk_103_5_mhz {
-        true
-    } else {
-        rst_ack
-    };
-    // Provide a stable rst_ack for clk
-    let rst_ack_for_clk = inst std::cdc::sync2_bool(clk, rst_ack);
-    // rst for clk_103_5_mhz logic
-    let fast_rst = rst_req_for_clk_103_5_mhz || !fast_lock_for_clk_103_5_mhz;
+    let clk_414_mhz_rst = inst pll_reset::pll_reset(clk, clk_414_mhz, rst, lock);
+    let clk_103_5_mhz_rst = inst pll_reset::pll_reset(clk, clk_103_5_mhz, rst, lock);
 
-    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_103_5_mhz, fast_rst, clk, rst);
-
-    let (pico, pico_inv) = port();
-    let (error, error_inv) = port();
-    let debug = inst _flash_reader(clk_103_5_mhz, rst, clk_414_mhz, fast_rst, mspi_cs, mspi_clk, pico_inv, mspi_do, fifo_write, error_inv);
-
-    inst _uart_tx(clk, rst, uart_tx, fifo_read);
+    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_103_5_mhz, clk_103_5_mhz_rst, clk, rst);
 
     let (mspi_di, mspi_di_inv) = mspi_di.read_write();
-    // let (mspi_do, mspi_do_inv) = mspi_do.read_write();
+    let (mspi_do, mspi_do_inv) = mspi_do.read_write();
     let (mspi_wp, mspi_wp_inv) = mspi_wp.read_write();
     let (mspi_hold, mspi_hold_inv) = mspi_hold.read_write();
 
-    set mspi_di_inv = Some(pico);
-    set mspi_wp_inv = Some(true);
-    set mspi_hold_inv = Some(true);
+    let (data_pins_write, data_pins_write_inv) = port();
+    set mspi_di_inv = data_pins_write[0];
+    set mspi_do_inv = data_pins_write[1];
+    set mspi_wp_inv = data_pins_write[2];
+    set mspi_hold_inv = data_pins_write[3];
+
+    let data_pins_read = [mspi_di, mspi_do, mspi_wp, mspi_hold];
+
+    let debug = inst _flash_reader(
+        clk_103_5_mhz,
+        clk_103_5_mhz_rst,
+        clk_414_mhz,
+        clk_414_mhz_rst,
+        mspi_cs,
+        mspi_clk,
+        data_pins_write_inv,
+        data_pins_read,
+        fifo_write,
+    );
+
+    inst _uart_tx(clk, rst, uart_tx, fifo_read);
 
     set leds = [
-        !error,
         !debug.as_bits()[0],
         !debug.as_bits()[1],
         !debug.as_bits()[2],
         !debug.as_bits()[3],
-        !debug.as_bits()[4]
+        !debug.as_bits()[4],
+        !debug.as_bits()[5],
     ];
 }
