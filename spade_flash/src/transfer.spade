@@ -39,8 +39,8 @@ pub entity transfer(
         },
         _ => None,
     };
-    set req.ack = can_start_req && req.read.is_some();
-    set clk_pin = match state {
+    set req.ack = can_start_req;
+    reg(clk) clk_pin_value reset(rst: true) = match state {
         None => true,
         Some(state) => match state.i {
             0 => false,
@@ -49,19 +49,23 @@ pub entity transfer(
             3 => true,
         },
     };
-    reg(clk) data_pins_read_1 = data_pins_read;
-    reg(clk) data_pins_read_2 = data_pins_read_1;
-    set data_pins_write = match state {
+    set clk_pin = clk_pin_value;
+    reg(clk) data_pins_read_1 reset(rst: [None; 4]) = data_pins_read;
+    reg(clk) data_pins_read_2 reset(rst: [None; 4]) = data_pins_read_1;
+    reg(clk) data_pins_read_3 reset(rst: [None; 4]) = data_pins_read_2;
+    reg(clk) data_pins_write_value reset(rst: [None; 4]) = match state {
         None => [None; 4],
         Some(state) => state.req,
     };
+    set data_pins_write = data_pins_write_value;
     let should_write_res = match state {
         Some(State { i: 3, req: _ }) => true,
         _ => false,
     };
     reg(clk) should_write_res_1 reset(rst: false) = should_write_res;
     reg(clk) should_write_res_2 reset(rst: false) = should_write_res_1;
-    set res.write = if should_write_res_2 {
+    reg(clk) should_write_res_3 reset(rst: false) = should_write_res_2;
+    set res.write = if should_write_res_3 {
         Some(data_pins_read_2)
     } else {
         None
