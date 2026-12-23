@@ -1,5 +1,11 @@
 use std::mem::{FifoRead, FifoWrite};
 
+// input  | Some(i_0)  | Some(i_1)  | Some(i_1) |
+// sclk   | true       | false      | true      |
+// pico   | don't care | i_0        | i_0       |
+// poci   | don't care | don't care | o_0       |
+// output | None       | None       |
+
 pub struct Pin {
     read: Option<bool>,
     write: inv Option<bool>,
@@ -7,7 +13,7 @@ pub struct Pin {
 
 struct State {
     req: [Option<bool>; 4],
-    i: uint<2>,
+    i: uint<1>,
 }
 
 pub entity transfer(
@@ -21,7 +27,7 @@ pub entity transfer(
 ) {
     decl state;
     let can_start_req = match state {
-        Some(state) => state.i == 3,
+        Some(state) => state.i == 1,
         None => true,
     } && !res.full;
     reg(clk) state: Option<State> reset(rst: None) = match (can_start_req, req.read, state) {
@@ -29,7 +35,7 @@ pub entity transfer(
             i: 0,
             req,
         }),
-        (_, _, Some(state)) => if state.i < 3 {
+        (_, _, Some(state)) => if state.i < 1 {
             Some(State {
                 i: state.i +. 1,
                 req: state.req,
@@ -44,22 +50,19 @@ pub entity transfer(
         None => true,
         Some(state) => match state.i {
             0 => false,
-            1 => false,
-            2 => true,
-            3 => true,
+            1 => true,
         },
     };
     set clk_pin = clk_pin_value;
     reg(clk) data_pins_read_1 reset(rst: [None; 4]) = data_pins_read;
     reg(clk) data_pins_read_2 reset(rst: [None; 4]) = data_pins_read_1;
-    reg(clk) data_pins_read_3 reset(rst: [None; 4]) = data_pins_read_2;
     reg(clk) data_pins_write_value reset(rst: [None; 4]) = match state {
         None => [None; 4],
         Some(state) => state.req,
     };
     set data_pins_write = data_pins_write_value;
     let should_write_res = match state {
-        Some(State { i: 3, req: _ }) => true,
+        Some(State { i: 1, req: _ }) => true,
         _ => false,
     };
     reg(clk) should_write_res_1 reset(rst: false) = should_write_res;

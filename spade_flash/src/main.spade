@@ -4,6 +4,7 @@ mod pll_reset;
 mod flash;
 mod transfer_4;
 mod transfer;
+mod flash_bit;
 
 use self::{uart_tx::_uart_tx, flash_reader::_flash_reader};
 
@@ -21,14 +22,14 @@ entity top(
     mspi_clk: inv bool,
     mspi_di: inout<bool>,
 ) {
-    let (clk_414_mhz, clk_414_mhz_inv) = port();
-    let (clk_103_5_mhz, clk_103_5_mhz_inv) = port();
+    let (clk_181_mhz, clk_181_mhz_inv) = port();
+    // let (clk_103_5_mhz, clk_103_5_mhz_inv) = port();
     let (lock, lock_inv) = port();
     unsafe {
         inst gowin_primitives::rPLL::$<
-            FBDIV_SEL: 39,
-            IDIV_SEL: 2,
-            ODIV_SEL: 2,
+            FBDIV_SEL: 46,
+            IDIV_SEL: 6,
+            ODIV_SEL: 4,
             FCLKIN: "27",
             DYN_IDIV_SEL: "false",
             DYN_FBDIV_SEL: "false",
@@ -44,16 +45,16 @@ entity top(
             CLKOUT_BYPASS: "false",
             CLKOUTP_BYPASS: "false",
             CLKOUTD_BYPASS: "false",
-            DYN_SDIV_SEL: 4,
+            DYN_SDIV_SEL: 1,
             CLKOUTD_SRC: "CLKOUT",
             CLKOUTD3_SRC: "CLKOUT",
             DEVICE: "GW2A-18C",
         >(
-            CLKOUT: clk_414_mhz_inv,
+            CLKOUT: clk_181_mhz_inv,
             CLKOUTP: port().1,
             LOCK: lock_inv,
             RESET: rst,
-            CLKOUTD: clk_103_5_mhz_inv,
+            CLKOUTD: port().1,
             CLKOUTD3: port().1,
             RESET_P: false,
             CLKIN: clk,
@@ -66,10 +67,10 @@ entity top(
             FDLY: [false; 4]
         )
     };
-    let clk_414_mhz_rst = inst pll_reset::pll_reset(clk, clk_414_mhz, rst, lock);
-    let clk_103_5_mhz_rst = inst pll_reset::pll_reset(clk, clk_103_5_mhz, rst, lock);
+    let clk_181_mhz_rst = inst pll_reset::pll_reset(clk, clk_181_mhz, rst, lock);
+    // let clk_103_5_mhz_rst = inst pll_reset::pll_reset(clk, clk_103_5_mhz, rst, lock);
 
-    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_103_5_mhz, clk_103_5_mhz_rst, clk, rst);
+    let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_181_mhz, clk_181_mhz_rst, clk, rst);
 
     let (mspi_di, mspi_di_inv) = mspi_di.read_write();
     let (mspi_do, mspi_do_inv) = mspi_do.read_write();
@@ -84,26 +85,19 @@ entity top(
 
     let data_pins_read = [mspi_di, mspi_do, mspi_wp, mspi_hold];
 
-    let debug = inst _flash_reader(
-        clk_103_5_mhz,
-        clk_103_5_mhz_rst,
-        clk_414_mhz,
-        clk_414_mhz_rst,
+    let (debug, debug_inv) = port::<uint<6>>();
+    inst _flash_reader(
+        clk_181_mhz,
+        clk_181_mhz_rst,
         mspi_cs,
         mspi_clk,
-        data_pins_write_inv,
         data_pins_read,
+        data_pins_write_inv,
         fifo_write,
+        debug_inv,
     );
 
     inst _uart_tx(clk, rst, uart_tx, fifo_read);
 
-    set leds = [
-        !debug.as_bits()[0],
-        !debug.as_bits()[1],
-        !debug.as_bits()[2],
-        !debug.as_bits()[3],
-        !debug.as_bits()[4],
-        !debug.as_bits()[5],
-    ];
+    set leds = debug.as_bits().map(fn |x| !x);
 }

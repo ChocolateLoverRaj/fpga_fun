@@ -1,4 +1,4 @@
-# top = transfer_4::transfer_4
+# top = flash_bit::flash_bit
 
 import enum
 import json
@@ -46,65 +46,40 @@ async def setup(dut):
     # 1. Start 10 MHz clock (100 ns period)
     cocotb.start_soon(Clock(clk, 100, unit="ns").start())
 
-    s.i.idle_out = True
-    s.i.input = True
-    s.i.in_fifo.full = False
-    s.i.out.read = "None"
-    s.i.out.num_elements = 0
+    s.i.io_i = "[Some(true); 4]"
+    s.i.req._payload = "None"
+    s.o.is_ready = True
 
     await reset(dut)
 
 @cocotb.test()
-async def simple_test(dut):
+async def single_request(dut):
     await setup(dut)
     s = SpadeExt(dut)
 
-    transfers = [
-        (
-            [False, False, True, True],
-            [True, True, True, False],
-        ),
-        (
-            [False, False, True, True],
-            [True, True, True, False],
-        ),
-        (
-            [False, False, True, True],
-            [True, True, True, False],
-        ),
-        (
-            [False, False, True, True],
-            [True, True, True, False],
-        ),
-        (
-            [False, False, True, True],
-            [True, True, True, False],
-        ),
-        (
-            [False, False, True, True],
-            [True, True, True, False],
-        ),
-        (
-            [False, False, True, True],
-            [True, True, True, True],
-        ),
-        (
-            [False, False, True, True],
-            [True, True, True, False],
-        ),
-    ]
+    s.i.req._payload = "Some([Some(true), None, None, None])"
+    s.i.req.is_ready.assert_eq(True)
+    await settle()
+    s.i.sclk.assert_eq(True)
+    s.i.io_o.assert_eq("[None, None, None, None]")
+    await advance(dut)
 
-    prev_poci = True
-    for (clk, poci) in transfers:
-        for (i, current_poci) in enumerate(poci):
-            s.i.input = prev_poci
-            if i == 0:
-                s.i.out.read = f"Some({json.dumps(clk)})"
-                s.i.out.num_elements = 1
-            else:
-                s.i.out.read = "None"
-                s.i.out.num_elements = 0
-            await step(dut)
-            prev_poci = current_poci
-    s.i.input = prev_poci
+
+    s.i.req._payload = "None"
+    s.i.io_i = "[None, Some(false), Some(true), Some(true)]"
+    await settle()
+    s.i.io_o.assert_eq("[Some(true), None, None, None]")
+    s.i.sclk.assert_eq(False)
+    await advance(dut)
+
+    await settle()
+    s.i.io_o.assert_eq("[Some(true), None, None, None]")
+    s.i.sclk.assert_eq(True)
+    await advance(dut)
+
+    s.i.io_i = "[Some(true); 4]"
+
+    await step(dut)
+    await step(dut)
+
     await step(dut)
