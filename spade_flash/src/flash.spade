@@ -1,5 +1,5 @@
 use std::rv::Rv;
-use super::flash_bit::flash_bit;
+use super::flash_bit;
 
 pub enum Req {
     ReadStatusByte1,
@@ -35,19 +35,15 @@ enum State<#uint N> {
         cs_high_left: uint<N>,
     },
     Transfer1Byte {
-        w_byte: uint<8>,
-        w_bits_left: uint<4>,
-        r_bits_left: uint<4>,
-        r_byte: uint<8>,
+        w_byte: Option<uint<8>>,
     },
-
 }
 
 struct S<#uint N> {
     is_ready: bool,
     cs: bool,
     res: Option<uint<8>>,
-    bit_req: Option<[Option<bool>; 4]>,
+    bit_req: Option<flash_bit::Req>,
     bit_is_ready: bool,
     n: State<N>,
     debug: uint<6>,
@@ -75,7 +71,7 @@ pub entity flash<#uint N>(
             res: None,
             bit_req: None,
             bit_is_ready: false,
-            n: State::Transfer1Byte(0x35, 8, 8, 0),
+            n: State::Transfer1Byte(Some(0x35)),
             debug: 0b111000,
         },
         (State::Idle(0), Some(Req::WriteEnableVolatile)) => S {
@@ -84,7 +80,7 @@ pub entity flash<#uint N>(
             res: None,
             bit_req: None,
             bit_is_ready: false,
-            n: State::Transfer1Byte(0x50, 8, 8, 0),
+            n: State::Transfer1Byte(Some(0x50)),
             debug: 0b111000,
         },
         (State::Idle(0), Some(Req::WriteStatusByte1(byte))) => S {
@@ -93,7 +89,7 @@ pub entity flash<#uint N>(
             res: None,
             bit_req: None,
             bit_is_ready: false,
-            n: State::Transfer1Byte(byte, 8, 8, 0),
+            n: State::Transfer1Byte(Some(byte)),
             debug: 0b111000,
         },
         (State::Idle(cs_high_left), _) => S {
@@ -105,60 +101,39 @@ pub entity flash<#uint N>(
             n: State::Idle(cs_high_left -. 1),
             debug: 0b111111,
         },
-        (State::Transfer1Byte(w_byte, w_bits_left, r_bits_left, r_byte), _) => {
-            let next_w_byte = if w_bits_left > 0 && bit_ready {
-                w_byte << 1
-            } else {
-                w_byte
-            };
-            let next_w_bits_left = w_bits_left -. if w_bits_left > 0 && bit_ready { 1 } else { 0 };
-
-            let next_r_byte = match (bit_res._payload, r_bits_left > 0) {
-                (Some([_, bit, _, _]), true) => (r_byte << 1) | match bit { Some(true) => 1, _ => 0 },
-                _ => r_byte,
-            };
-            let next_r_bits_left = if r_bits_left == 0 {
-                0
-            } else {
-                r_bits_left -. if bit_res._payload != None { 1 } else { 0 }
-            };
-
+        (State::Transfer1Byte(w_byte), _a) => {
             S {
                 is_ready: false,
                 cs: false,
-                res: if next_r_bits_left == 0 {
-                    Some(next_r_byte)
-                } else {
-                    None
+                res: match bit_res._payload {
+                    Some([_, o, _, _]) => Some(o),
+                    None => None,
                 },
-                bit_req: if w_bits_left > 0 {
-                    Some([Some(w_byte.as_bits()[7]), None, None, None])
-                } else {
-                    None
+                bit_req: match w_byte {
+                    Some(w_byte) => Some(flash_bit::Req {
+                        bits: [Some(w_byte), None, None, None],
+                        len_minus_1: 7,
+                    }),
+                    None => None,
                 },
-                bit_is_ready: if next_r_bits_left == 0 {
-                    res_ready
-                } else {
-                    true
-                },
-                n: if next_w_bits_left == 0 && next_r_bits_left == 0 && res_ready {
+                bit_is_ready: res_ready,
+                n: if bit_res._payload != None && res_ready {
                     State::Idle(config.t_chsl)
                 } else {
-                    State::Transfer1Byte(
-                        next_w_byte,
-                        next_w_bits_left,
-                        next_r_bits_left,
-                        next_r_byte,
-                    )
+                    State::Transfer1Byte(if bit_ready {
+                        None
+                    } else {
+                        w_byte
+                    })
                 },
-                debug: zext(w_bits_left),
+                debug: 0,
             }
         },
     };
     set cs = s.cs;
     reg(clk) state reset(rst: State::Idle(config.t_chsl)) = s.n;
     set req.is_ready = s.is_ready;
-    let bit_res = inst flash_bit(clk, rst, sclk, io_i, io_o, Rv(s.bit_req, bit_ready_inv));
+    let bit_res: Rv<[uint<8>; 4]> = inst flash_bit::flash_bit(clk, rst, sclk, io_i, io_o, Rv(s.bit_req, bit_ready_inv));
     set bit_res.is_ready = s.bit_is_ready;
     set debug = s.debug;
 

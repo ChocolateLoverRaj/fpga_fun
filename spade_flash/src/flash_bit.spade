@@ -1,67 +1,129 @@
 use std::rv::Rv;
 
+pub struct Req {
+    // None - use pin as input
+    // Some - output bits
+    bits: [Option<uint<8>>; 4],
+    // 7 to transfer 8 bits
+    // 0 to transfer 1 bits
+    // Bits will be transferred in the order of most significant bit first
+    // When transferring 2 bits, bits 7,6,5,4,3,2 will be skipped
+    len_minus_1: uint<3>,
+}
+
+fn o(req: Req, bit: uint<3>) -> [Option<bool>; 4] {
+    req.bits.map(fn |bits| bits.map(fn |bits| false))
+}
+
+// Each request gets an associated response.
+// Ignore the invalid data in the response.
 pub entity flash_bit(
     clk: clock,
     rst: bool,
     sclk: inv bool,
     io_i: [Option<bool>; 4],
     io_o: inv [Option<bool>; 4],
-    req: Rv<[Option<bool>; 4]>,
-) -> Rv<[Option<bool>; 4]> {
+    req: Rv<Req>,
+) -> Rv<[uint<8>; 4]> {
     let (ready, ready_inv) = port();
+
+    decl i;
     decl sclk_reg;
-    decl after_sclk_high_1;
-    let stalled = after_sclk_high_1 && !ready;
-    reg(clk) idle reset(rst: true) = match (idle, req._payload.is_some(), sclk_reg, stalled) {
-        // was idle but not anymore cuz request
-        (true, true, _, false) => false,
-        // finished a request and no new request -> idle
-        (false, false, true, false) => true,
-        _ => idle,
-    };
-    reg(clk) sclk_reg reset(rst: true) = match (idle, req._payload.is_some(), sclk_reg, stalled) {
-        // idle to sclk low
-        (true, true, _, false) => false,
-        // sclk low to sclk high
-        (false, _, false, false) => true,
-        // sclk high to sclk low
-        (false, true, true, false) => false,
-        // sclk high to idle
-        (false, false, true, false) => true,
-        _ => sclk_reg,
-    };
-    set sclk = sclk_reg;
-    set req.is_ready = match (stalled, idle, sclk_reg) {
-        // idle, accept request
-        (false, true, _) => true,
-        // finished request, accept request
-        (false, false, true) => true,
+    decl sample_bit;
+    decl r_bytes;
+    decl stall;
+
+    // Accept requests
+    set req.is_ready = match (stall, i, sclk_reg) {
+        // idle
+        (false, None, _) => true,
+        // finished request
+        (false, Some(0), true) => true,
         _ => false,
     };
-    reg(clk) after_sclk_high reset(rst: false) = !idle && sclk_reg;
-    reg(clk) after_sclk_high_1 reset(rst: false) = after_sclk_high;
-    reg(clk) o_reg reset(rst: [None; 4]) = match (stalled, idle, sclk_reg, req._payload) {
-        // idle, accept request
-        (false, true, _, Some(o)) => o,
-        // finished request, accept request
-        (false, false, true, Some(o)) => o,
-        // finished request, go to idle
-        (false, false, true, None) => [None; 4],
+
+    // Main state and request processing
+    reg(clk) i reset(rst: None) = match (stall, i, sclk_reg, req._payload) {
+        // idle -> req
+        (false, None, _, Some(req)) => Some(req.len_minus_1),
+        // complete req -> new req
+        (false, Some(0), true, Some(req)) => Some(req.len_minus_1),
+        // complete req -> idle
+        (false, Some(0), true, None) => None,
+        // bit complete -> new bit
+        (false, Some(i), true, _) => Some(i -. 1),
+        _ => i,
+    };
+
+    // Control sclk
+    reg(clk) sclk_reg reset(rst: true) = match (stall, i, sclk_reg, req._payload) {
+        // stall
+        (true, _, _, _) => sclk_reg,
+        // idle -> (sclk low)
+        (false, None, _, None) => true,
+        // idle -> req (sclk low)
+        (false, None, _, Some(_)) => false,
+        // sclk high (in request) -> sclk high (idle)
+        (false, Some(0), true, None) => true,
+        // sclk low (in request) -> sclk high (in request)
+        (false, Some(_), false, _) => true,
+        // sclk high (in request) -> sclk low (in request, next bit)
+        (false, Some(_), true, _) => false,
+    };
+    set sclk = sclk_reg;
+
+    // Output (0..=4 pins used as output)
+    reg(clk) o_reg reset(rst: [None; 4]) = match (stall, i, sclk_reg, req._payload) {
+        // idle -> req
+        (false, None, _, Some(req)) => o(req, req.len_minus_1),
+        // req -> next req
+        (false, Some(0), true, Some(req)) => o(req, req.len_minus_1),
+        // req -> idle
+        (false, Some(0), true, None) => [None; 4],
+        // req -> req (next bit)
+        (false, Some(i), true, _) => o(req, i -. 1),
         _ => o_reg,
     };
     set io_o = o_reg;
+
+    // Input (0..=4 pin used as input)
     reg(clk) i_reg reset(rst: [None; 4]) = io_i;
     // 2 FFs to protect against metastability
     reg(clk) i_reg_1 reset(rst: [None; 4]) = i_reg;
     reg(clk) i_reg_2 reset(rst: [None; 4]) = i_reg_1;
 
+    // Process received bits
+    reg(clk) after_bit reset(rst: false) = i != None && sclk_reg && !stall;
+    reg(clk) sample_bit reset(rst: false) = if stall {
+        sample_bit
+    } else {
+        after_bit
+    };
+
+    // Keep track of last 8 bits received
+    let next_r_bytes = if !stall && sample_bit {
+        r_bytes.enumerate().map(fn |(i, r_byte)| (r_byte << 1) | if i_reg_2[i] == Some(true) { 1 } else { 0 })
+    } else {
+        r_bytes
+    };
+    reg(clk) r_bytes: [uint<8>; 4] reset(rst: [0; 4]) = next_r_bytes;
+
+    // Response
+    // Keep track of when a request is complete
+    reg(clk) after_req reset(rst: false) = i == Some(0) && sclk_reg && !stall;
+    reg(clk) req_valid reset(rst: false) = !stall && after_req;
+
     let ret_val = Rv(
-        if after_sclk_high_1 {
-            Some(i_reg_2)
+        if req_valid {
+            Some(next_r_bytes)
         } else {
             None
         },
         ready_inv
     );
+
+    // If the caller doesn't take the response, this module stalls
+    let stall = req_valid && !ready;
+
     ret_val
 }
