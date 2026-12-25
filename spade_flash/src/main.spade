@@ -23,13 +23,12 @@ entity top(
     mspi_di: inout<bool>,
 ) {
     let (clk_181_mhz, clk_181_mhz_inv) = port();
-    // let (clk_103_5_mhz, clk_103_5_mhz_inv) = port();
     let (lock, lock_inv) = port();
     unsafe {
         inst gowin_primitives::rPLL::$<
-            FBDIV_SEL: 46,
-            IDIV_SEL: 6,
-            ODIV_SEL: 4,
+            FBDIV_SEL: 0,
+            IDIV_SEL: 0,
+            ODIV_SEL: 32,
             FCLKIN: "27",
             DYN_IDIV_SEL: "false",
             DYN_FBDIV_SEL: "false",
@@ -68,7 +67,6 @@ entity top(
         )
     };
     let clk_181_mhz_rst = inst pll_reset::pll_reset(clk, clk_181_mhz, rst, lock);
-    // let clk_103_5_mhz_rst = inst pll_reset::pll_reset(clk, clk_103_5_mhz, rst, lock);
 
     let (fifo_write, fifo_read) = inst std::mem::fifo::<uint<8>, 64>(clk_181_mhz, clk_181_mhz_rst, clk, rst);
 

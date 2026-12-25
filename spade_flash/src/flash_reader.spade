@@ -9,6 +9,9 @@ enum State {
     WriteEnableVolatile {
         req_sent: bool,
     },
+    WriteStatusByte1 {
+        req_sent: bool,
+    },
     ReadStatusByte1Again {
         req_sent: bool,
     },
@@ -26,10 +29,15 @@ enum State {
 impl State {
     fn debug(self) -> uint<6> {
         match self {
-            Self::ReadStatusByte1(_) => 0,
-            Self::WriteEnableVolatile(_) => 1,
-            Self::ReadStatusByte1Again(_) => 2,
-            Self::Done => 3,
+            Self::ReadStatusByte1(false) => 0,
+            Self::ReadStatusByte1(true) => 1,
+            Self::WriteEnableVolatile(false) => 2,
+            Self::WriteEnableVolatile(true) => 3,
+            Self::WriteStatusByte1(false) => 4,
+            Self::WriteStatusByte1(true) => 5,
+            Self::ReadStatusByte1Again(false) => 6,
+            Self::ReadStatusByte1Again(true) => 7,
+            Self::Done => 8,
             _ => 0b111,
         }
     }
@@ -66,8 +74,7 @@ pub entity _flash_reader(
             fifo_write: res._payload,
             ready: !fifo_write.full,
             n: if res._payload != None && !fifo_write.full {
-                State::ReadStatusByte1Again(false)
-                // State::Done
+                State::WriteEnableVolatile(false)
             } else {
                 State::ReadStatusByte1(req_sent || req_ready)
             },
@@ -81,10 +88,24 @@ pub entity _flash_reader(
             fifo_write: None,
             ready: true,
             n: if res._payload != None {
-                State::ReadStatusByte1Again(false)
+                State::WriteStatusByte1(false)
             } else {
                 State::WriteEnableVolatile(req_sent || req_ready)
             },
+        },
+        State::WriteStatusByte1(req_sent) => S {
+            req: if !req_sent {
+                Some(flash::Req::WriteStatusByte1(1 << 1))
+            } else {
+                None
+            },
+            fifo_write: None,
+            ready: true,
+            n: if res._payload != None {
+                State::ReadStatusByte1Again(false)
+            } else {
+                State::WriteStatusByte1(req_sent || req_ready)
+            }
         },
         State::ReadStatusByte1Again(req_sent) => S {
             req: if !req_sent {
@@ -97,7 +118,7 @@ pub entity _flash_reader(
             n: if res._payload != None && !fifo_write.full {
                 State::Done
             } else {
-                State::ReadStatusByte1(req_sent || req_ready)
+                State::ReadStatusByte1Again(req_sent || req_ready)
             },
         },
         state => S {

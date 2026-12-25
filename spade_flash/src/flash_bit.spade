@@ -11,8 +11,17 @@ pub struct Req {
     len_minus_1: uint<3>,
 }
 
-fn o(req: Req, bit: uint<3>) -> [Option<bool>; 4] {
-    req.bits.map(fn |bits| bits.map(fn |bits| false))
+struct State {
+    bits: [Option<uint<8>>; 4],
+    // counts down, with 0 being the last index
+    i: uint<3>,
+}
+
+fn o(bits: [Option<uint<8>>; 4], i: uint<3>) -> [Option<bool>; 4] {
+    bits.map(fn |bits| match bits {
+        Some(bits) => Some(bits.as_bits()[i]),
+        None => None,
+    })
 }
 
 // Each request gets an associated response.
@@ -27,36 +36,36 @@ pub entity flash_bit(
 ) -> Rv<[uint<8>; 4]> {
     let (ready, ready_inv) = port();
 
-    decl i;
+    decl state;
     decl sclk_reg;
     decl sample_bit;
     decl r_bytes;
     decl stall;
 
     // Accept requests
-    set req.is_ready = match (stall, i, sclk_reg) {
+    set req.is_ready = match (stall, state, sclk_reg) {
         // idle
         (false, None, _) => true,
         // finished request
-        (false, Some(0), true) => true,
+        (false, Some(State(_, 0)), true) => true,
         _ => false,
     };
 
     // Main state and request processing
-    reg(clk) i reset(rst: None) = match (stall, i, sclk_reg, req._payload) {
+    reg(clk) state reset(rst: None) = match (stall, state, sclk_reg, req._payload) {
         // idle -> req
-        (false, None, _, Some(req)) => Some(req.len_minus_1),
+        (false, None, _, Some(req)) => Some(State(req.bits, req.len_minus_1)),
         // complete req -> new req
-        (false, Some(0), true, Some(req)) => Some(req.len_minus_1),
+        (false, Some(State(bits, 0)), true, Some(req)) => Some(State(bits, req.len_minus_1)),
         // complete req -> idle
-        (false, Some(0), true, None) => None,
+        (false, Some(State(_, 0)), true, None) => None,
         // bit complete -> new bit
-        (false, Some(i), true, _) => Some(i -. 1),
-        _ => i,
+        (false, Some(State(bits, i)), true, _) => Some(State(bits, i -. 1)),
+        _ => state,
     };
 
     // Control sclk
-    reg(clk) sclk_reg reset(rst: true) = match (stall, i, sclk_reg, req._payload) {
+    reg(clk) sclk_reg reset(rst: true) = match (stall, state, sclk_reg, req._payload) {
         // stall
         (true, _, _, _) => sclk_reg,
         // idle -> (sclk low)
@@ -64,7 +73,7 @@ pub entity flash_bit(
         // idle -> req (sclk low)
         (false, None, _, Some(_)) => false,
         // sclk high (in request) -> sclk high (idle)
-        (false, Some(0), true, None) => true,
+        (false, Some(State(_, 0)), true, None) => true,
         // sclk low (in request) -> sclk high (in request)
         (false, Some(_), false, _) => true,
         // sclk high (in request) -> sclk low (in request, next bit)
@@ -73,15 +82,15 @@ pub entity flash_bit(
     set sclk = sclk_reg;
 
     // Output (0..=4 pins used as output)
-    reg(clk) o_reg reset(rst: [None; 4]) = match (stall, i, sclk_reg, req._payload) {
+    reg(clk) o_reg reset(rst: [None; 4]) = match (stall, state, sclk_reg, req._payload) {
         // idle -> req
-        (false, None, _, Some(req)) => o(req, req.len_minus_1),
+        (false, None, _, Some(req)) => o(req.bits, req.len_minus_1),
         // req -> next req
-        (false, Some(0), true, Some(req)) => o(req, req.len_minus_1),
+        (false, Some(State(_, 0)), true, Some(req)) => o(req.bits, req.len_minus_1),
         // req -> idle
-        (false, Some(0), true, None) => [None; 4],
+        (false, Some(State(_, 0)), true, None) => [None; 4],
         // req -> req (next bit)
-        (false, Some(i), true, _) => o(req, i -. 1),
+        (false, Some(State(bits, i)), true, _) => o(bits, i -. 1),
         _ => o_reg,
     };
     set io_o = o_reg;
@@ -93,7 +102,11 @@ pub entity flash_bit(
     reg(clk) i_reg_2 reset(rst: [None; 4]) = i_reg_1;
 
     // Process received bits
-    reg(clk) after_bit reset(rst: false) = i != None && sclk_reg && !stall;
+    reg(clk) after_bit reset(rst: false) = if stall {
+        after_bit
+    } else {
+        state.is_some() && sclk_reg
+    };
     reg(clk) sample_bit reset(rst: false) = if stall {
         sample_bit
     } else {
@@ -110,8 +123,19 @@ pub entity flash_bit(
 
     // Response
     // Keep track of when a request is complete
-    reg(clk) after_req reset(rst: false) = i == Some(0) && sclk_reg && !stall;
-    reg(clk) req_valid reset(rst: false) = !stall && after_req;
+    reg(clk) after_req reset(rst: false) = if stall {
+        after_req
+    } else {
+        match state {
+            Some(State(_, 0)) => true,
+            _ => false,
+        } && sclk_reg
+    };
+    reg(clk) req_valid reset(rst: false) = if stall {
+        req_valid
+    } else {
+        after_req
+    };
 
     let ret_val = Rv(
         if req_valid {

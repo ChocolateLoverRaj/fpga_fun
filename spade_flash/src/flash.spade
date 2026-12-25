@@ -34,6 +34,15 @@ enum State<#uint N> {
         // Clocks that cs must stay high to meet tCHSL
         cs_high_left: uint<N>,
     },
+    ReadStatusByte1 { w: bool },
+    // WriteStatusByte1 {
+    //     w_byte: uint<8>,
+    //     w_count: uint<2>,
+    //     r_count: uint<2>,
+    // },
+    W0 { w_byte: uint<8>, w: bool },
+    W1 { w_byte: uint<8>, w: bool },
+    W2,
     Transfer1Byte {
         w_byte: Option<uint<8>>,
     },
@@ -71,7 +80,7 @@ pub entity flash<#uint N>(
             res: None,
             bit_req: None,
             bit_is_ready: false,
-            n: State::Transfer1Byte(Some(0x35)),
+            n: State::ReadStatusByte1(false),
             debug: 0b111000,
         },
         (State::Idle(0), Some(Req::WriteEnableVolatile)) => S {
@@ -89,7 +98,8 @@ pub entity flash<#uint N>(
             res: None,
             bit_req: None,
             bit_is_ready: false,
-            n: State::Transfer1Byte(Some(byte)),
+            // n: State::WriteStatusByte1(byte, 0, 0),
+            n: State::W0(byte, false),
             debug: 0b111000,
         },
         (State::Idle(cs_high_left), _) => S {
@@ -101,7 +111,111 @@ pub entity flash<#uint N>(
             n: State::Idle(cs_high_left -. 1),
             debug: 0b111111,
         },
-        (State::Transfer1Byte(w_byte), _a) => {
+        (State::ReadStatusByte1(w), _) => S {
+            is_ready: false,
+            cs: false,
+            res: None,
+            bit_req: if !w {
+                Some(flash_bit::Req {
+                    bits: [Some(0x35), None, None, None],
+                    len_minus_1: 7,
+                })
+            } else {
+                None
+            },
+            bit_is_ready: true,
+            n: if bit_res._payload != None {
+                State::Transfer1Byte(Some(0x00))
+            } else {
+                State::ReadStatusByte1(w || bit_ready)
+            },
+            debug: 0,
+        },
+        // (State::WriteStatusByte1(w_byte, w_count, r_count), _) => S {
+        //     is_ready: false,
+        //     cs: false,
+        //     res: if r_count == 2 {
+        //         Some(0)
+        //     } else {
+        //         None
+        //     },
+        //     bit_req: match w_count {
+        //         0 => Some(flash_bit::Req {
+        //             bits: [Some(0x31), None, None, None],
+        //             len_minus_1: 7,
+        //         }),
+        //         1 => Some(flash_bit::Req {
+        //             bits: [Some(w_byte), None, None, None],
+        //             len_minus_1: 7,
+        //         }),
+        //         _ => None,
+        //     },
+        //     bit_is_ready: true,
+        //     n: {
+        //         let next_w_count = w_count +. if bit_ready { 1 } else { 0 };
+        //         let next_r_count = r_count +. if bit_res._payload != None { 1 } else { 0 };
+        //         if w_count == 2 && r_count == 2 && res_ready {
+        //             State::Idle(config.t_chsl)
+        //         } else {
+        //             State::WriteStatusByte1(w_byte, next_w_count, next_r_count)
+        //         }
+        //     },
+        //     debug: 0,
+        // },
+        (State::W0(w_byte, sent), _) => S {
+            is_ready: false,
+            cs: false,
+            res: None,
+            bit_req: if !sent {
+                Some(flash_bit::Req {
+                    bits: [Some(0x31), None, None, None],
+                    len_minus_1: 7,
+                })
+            } else {
+                None
+            },
+            bit_is_ready: true,
+            n: if bit_res._payload != None {
+                State::W1(w_byte, false)
+            } else {
+                State::W0(w_byte, sent || bit_ready)
+            },
+            debug: 0,
+        },
+        (State::W1(w_byte, sent), _) => S {
+            is_ready: false,
+            cs: false,
+            res: None,
+            bit_req: if !sent {
+                Some(flash_bit::Req {
+                    bits: [Some(w_byte), None, None, None],
+                    len_minus_1: 7,
+                })
+            } else {
+                None
+            },
+            bit_is_ready: true,
+            n: if bit_res._payload != None {
+                State::W2
+            } else {
+                State::W1(w_byte, sent || bit_ready)
+            },
+            debug: 0,
+        },
+        (State::W2, _) => S {
+            is_ready: false,
+            cs: false,
+            res: Some(0),
+            bit_req: None,
+            bit_is_ready: false,
+            n: if res_ready {
+                State::Idle(config.t_chsl)
+            } else {
+                State::W2
+            },
+            debug: 0,
+        },
+        (State::Transfer1Byte(w_byte), _) => {
             S {
                 is_ready: false,
                 cs: false,
