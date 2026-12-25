@@ -97,7 +97,7 @@ pub entity _flash_reader(
             n: if res._payload != None && !fifo_write.full {
                 State::Done
             } else {
-                State::ReadStatusByte1(req_sent || req_ready)
+                State::ReadStatusByte1Again(req_sent || req_ready)
             },
         },
         state => S {
