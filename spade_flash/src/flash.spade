@@ -1,5 +1,5 @@
 use std::rv::Rv;
-use super::flash_bit;
+use super::flash_byte;
 
 pub enum Req {
     ReadStatusByte1,
@@ -52,7 +52,7 @@ struct S<#uint N> {
     is_ready: bool,
     cs: bool,
     res: Option<uint<8>>,
-    bit_req: Option<flash_bit::Req>,
+    bit_req: Option<flash_byte::Req>,
     bit_is_ready: bool,
     n: State<N>,
     debug: uint<6>,
@@ -116,7 +116,7 @@ pub entity flash<#uint N>(
             cs: false,
             res: None,
             bit_req: if !w {
-                Some(flash_bit::Req {
+                Some(flash_byte::Req {
                     bits: [Some(0x35), None, None, None],
                     len_minus_1: 7,
                 })
@@ -140,11 +140,11 @@ pub entity flash<#uint N>(
         //         None
         //     },
         //     bit_req: match w_count {
-        //         0 => Some(flash_bit::Req {
+        //         0 => Some(flash_byte::Req {
         //             bits: [Some(0x31), None, None, None],
         //             len_minus_1: 7,
         //         }),
-        //         1 => Some(flash_bit::Req {
+        //         1 => Some(flash_byte::Req {
         //             bits: [Some(w_byte), None, None, None],
         //             len_minus_1: 7,
         //         }),
@@ -167,7 +167,7 @@ pub entity flash<#uint N>(
             cs: false,
             res: None,
             bit_req: if !sent {
-                Some(flash_bit::Req {
+                Some(flash_byte::Req {
                     bits: [Some(0x31), None, None, None],
                     len_minus_1: 7,
                 })
@@ -187,7 +187,7 @@ pub entity flash<#uint N>(
             cs: false,
             res: None,
             bit_req: if !sent {
-                Some(flash_bit::Req {
+                Some(flash_byte::Req {
                     bits: [Some(w_byte), None, None, None],
                     len_minus_1: 7,
                 })
@@ -224,7 +224,7 @@ pub entity flash<#uint N>(
                     None => None,
                 },
                 bit_req: match w_byte {
-                    Some(w_byte) => Some(flash_bit::Req {
+                    Some(w_byte) => Some(flash_byte::Req {
                         bits: [Some(w_byte), None, None, None],
                         len_minus_1: 7,
                     }),
@@ -247,7 +247,7 @@ pub entity flash<#uint N>(
     set cs = s.cs;
     reg(clk) state reset(rst: State::Idle(config.t_chsl)) = s.n;
     set req.is_ready = s.is_ready;
-    let bit_res: Rv<[uint<8>; 4]> = inst flash_bit::flash_bit(clk, rst, sclk, io_i, io_o, Rv(s.bit_req, bit_ready_inv));
+    let bit_res: Rv<[uint<8>; 4]> = inst flash_byte::flash_byte(clk, rst, sclk, io_i, io_o, Rv(s.bit_req, bit_ready_inv));
     set bit_res.is_ready = s.bit_is_ready;
     set debug = s.debug;
 

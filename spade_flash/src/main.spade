@@ -1,12 +1,15 @@
 mod uart_tx;
-mod flash_reader;
+// mod flash_reader;
 mod pll_reset;
 mod flash;
 mod transfer_4;
 mod transfer;
 mod flash_bit;
+mod flash_byte;
+mod simple_reader;
+mod flash_bit_with_cs;
 
-use self::{uart_tx::_uart_tx, flash_reader::_flash_reader};
+use self::{uart_tx::_uart_tx};
 
 #[no_mangle(all)]
 entity top(
@@ -83,8 +86,19 @@ entity top(
 
     let data_pins_read = [mspi_di, mspi_do, mspi_wp, mspi_hold];
 
-    let (debug, debug_inv) = port::<uint<6>>();
-    inst _flash_reader(
+    // let (debug, debug_inv) = port::<uint<6>>();
+//     inst _flash_reader(
+//         clk_181_mhz,
+//         clk_181_mhz_rst,
+//         mspi_cs,
+//         mspi_clk,
+//         data_pins_read,
+//         data_pins_write_inv,
+//         fifo_write,
+//         debug_inv,
+//     );
+//
+    inst simple_reader::simple_reader(
         clk_181_mhz,
         clk_181_mhz_rst,
         mspi_cs,
@@ -92,10 +106,9 @@ entity top(
         data_pins_read,
         data_pins_write_inv,
         fifo_write,
-        debug_inv,
     );
-
     inst _uart_tx(clk, rst, uart_tx, fifo_read);
 
-    set leds = debug.as_bits().map(fn |x| !x);
+    // set leds = debug.as_bits().map(fn |x| !x);
+    set leds = [true; 6];
 }

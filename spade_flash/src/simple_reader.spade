@@ -1,0 +1,553 @@
+use std::rv::Rv;
+use std::mem::FifoWrite;
+use super::flash_bit;
+
+enum Action {
+    SetCs { value: bool },
+    Transfer { value: [Option<bool>; 4] },
+}
+
+pub entity simple_reader(
+    clk: clock,
+    rst: bool,
+    cs: inv bool,
+    sclk: inv bool,
+    io_i: [Option<bool>; 4],
+    io_o: inv [Option<bool>; 4],
+    fifo_write: FifoWrite<uint<8>>,
+) {
+    let actions = [
+        Action::SetCs(true),
+        Action::SetCs(false),
+        // 0x9F
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        // Don't care
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Don't care
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Don't care
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::SetCs(false),
+
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+
+        Action::SetCs(false),
+        // 0x35
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        // Don't care
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Delay 1 clock
+        Action::SetCs(false),
+
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+
+        Action::SetCs(false),
+        // 0x50
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        // Delay 1 clock
+        Action::SetCs(false),
+
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+
+        Action::SetCs(false),
+        // 0x31
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        // 0x2
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::SetCs(false),
+
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+
+        Action::SetCs(false),
+        // 0x35
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        // Don't care
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Delay 1 clock
+        Action::SetCs(false),
+
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+        Action::SetCs(true),
+
+        Action::SetCs(false),
+        // 0x0B
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        // 0x000016 - 24-bit start addr
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(false), None, None, None]),
+        // Dummy byte
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        Action::Transfer([Some(true), None, None, None]),
+        // Byte 0
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 1
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 2        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 3
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 4
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 5
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 6
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 7
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 8
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 9
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 10
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 11
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 12
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 13
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 14
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 15
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 16
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 17
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 18
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 19
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 20
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 21
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 22
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 23
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 24
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 25
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 26
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 27
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 28
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 29
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 30
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        // Byte 31
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::Transfer([None, None, None, None]),
+        Action::SetCs(false),
+
+        Action::SetCs(true),
+    ];
+    let (ready, ready_inv) = port();
+    reg(clk) i reset(rst: 0) = if i < actions.len() {
+        match (actions[i], ready) {
+            (Action::SetCs(_), _) => i +. 1,
+            (Action::Transfer(_), true) => i +. 1,
+            (Action::Transfer(_), false) => i,
+        }
+    } else {
+        i
+    };
+    reg(clk) cs_reg reset(rst: true) = if i < actions.len() {
+        match actions[i] {
+            Action::SetCs(value) => value,
+            Action::Transfer(_) => cs_reg,
+        }
+    } else {
+        cs_reg
+    };
+    set cs = cs_reg;
+    let req = if i < actions.len() {
+        match actions[i] {
+            Action::SetCs(_) => None,
+            Action::Transfer(req) => Some(req),
+        }
+    } else {
+        None
+    };
+    let res = inst flash_bit::flash_bit(
+        clk,
+        rst,
+        sclk,
+        io_i,
+        io_o,
+        Rv(req, ready_inv),
+    );
+    set res.is_ready = true;
+    let inc_r_count = res._payload.is_some();
+    decl r_count;
+    let next_r_count = if inc_r_count {
+        r_count +. 1
+    } else {
+        r_count
+    };
+    reg(clk) r_count: uint<3> reset(rst: 0) = next_r_count;
+    decl r_byte;
+    let next_r_byte = match res._payload {
+        Some([_, o, _, _]) => (r_byte << 1) | if o == Some(true) { 1 } else { 0 },
+        None => r_byte,
+    };
+    reg(clk) r_byte reset(rst: 0) = next_r_byte;
+    set fifo_write.write = if next_r_count == 0 && inc_r_count {
+        Some(next_r_byte)
+    } else {
+        None
+    };
+}
