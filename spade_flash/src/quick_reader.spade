@@ -1,0 +1,22 @@
+enum State {
+    SendAddr { 
+        i: uint<5>,
+    },
+    SendDummy {
+        i: uint<5>,
+    },
+    Rx {
+        i: uint<
+    }
+}
+
+pub entity quick_reader(
+    clk: clock,
+    rst: bool,
+    cs: inv bool,
+    sclk: inv bool,
+    io_i: [Option<bool>; 4],
+    io_o: inv [Option<bool>; 4],
+) -> uint<8> {
+
+}

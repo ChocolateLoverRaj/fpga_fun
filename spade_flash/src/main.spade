@@ -8,6 +8,7 @@ mod flash_bit;
 mod flash_byte;
 mod simple_reader;
 mod flash_bit_with_cs;
+mod quick_reader;
 
 use self::{uart_tx::_uart_tx};
 
